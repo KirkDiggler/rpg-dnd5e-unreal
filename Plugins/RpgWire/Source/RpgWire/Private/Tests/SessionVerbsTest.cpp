@@ -426,7 +426,7 @@ bool FSessionRecordTest::RunTest(const FString& Parameters)
     return !HasAnyErrors();
 }
 
-// Captured against pinned server 40da1fc3, castle_1/alice:
+// Captured against pinned server cf7c60e, castle_1/alice:
 // UnrealEditor-Cmd "$ROOT/RpgDnd5eUnreal.uproject" -ExecCmds="Automation RunTests Rpg"
 //   -TestExit="Automation Test Queue Empty" -nullrhi -unattended -NoSound
 //   -stdout -FullStdOutLogOutput -LogCmds="LogRpgWire Verbose"
