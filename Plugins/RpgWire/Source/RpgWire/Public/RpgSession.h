@@ -218,6 +218,22 @@ private:
     std::shared_ptr<grpc::Channel> channel_;
 };
 
+// The subscription owns its worker and gRPC contexts in RpgWire. The host
+// can stop it repeatedly; no callback runs after Stop returns.
+class RPGWIRE_API StoryReader
+{
+public:
+    StoryReader(Session& session, std::string run, std::string member,
+                std::vector<Member> roster, std::function<void(const Act&)> on_act,
+                std::function<void()> on_restarted);
+    ~StoryReader();
+    void Stop();
+
+private:
+    struct State;
+    std::unique_ptr<State> state_;
+};
+
 /// An atlas in plain values, read once from the wire on the thread that fetched
 /// it. Detached from the wire types on purpose: the generated types belong to
 /// this module alone, because their symbols do not cross a module boundary in

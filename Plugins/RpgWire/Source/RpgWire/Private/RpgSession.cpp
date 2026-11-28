@@ -3,6 +3,8 @@
 #include "RpgLog.h"
 
 #include <chrono>
+#include <mutex>
+#include <thread>
 #include <grpcpp/grpcpp.h>
 
 #include "dnd5e/api/lobby/v1alpha1/service.grpc.pb.h"
@@ -407,6 +409,65 @@ bool Session::StreamEvents(const std::string& session, const std::string& member
         return false;
     }
     return true;
+}
+
+struct StoryReader::State
+{
+    std::mutex stop_lock;
+    std::mutex context_lock;
+    grpc::ClientContext* current = nullptr;
+    bool stopping = false;
+    std::thread reader;
+};
+
+StoryReader::StoryReader(Session& session, std::string run, std::string member,
+                         std::vector<Member> roster, std::function<void(const Act&)> on_act,
+                         std::function<void()> on_restarted)
+    : state_(std::make_unique<State>())
+{
+    state_->reader = std::thread([state = state_.get(), &session, run = std::move(run), member = std::move(member),
+        roster = std::move(roster), on_act = std::move(on_act), on_restarted = std::move(on_restarted)]
+    {
+        std::string after;
+        for (;;)
+        {
+            grpc::ClientContext context;
+            {
+                const std::lock_guard<std::mutex> lock(state->context_lock);
+                if (state->stopping) break;
+                state->current = &context;
+            }
+            bool lagged = false;
+            std::string error;
+            const bool ok = session.StreamEvents(run, member, after, roster, context, on_act,
+                [&after, &lagged](const std::string& last)
+                {
+                    after = last;
+                    lagged = true;
+                    UE_LOG(LogRpgWire, Warning, TEXT("EVENTS lagged after=%s"), UTF8_TO_TCHAR(after.c_str()));
+                }, on_restarted, &error);
+            {
+                const std::lock_guard<std::mutex> lock(state->context_lock);
+                state->current = nullptr;
+                if (state->stopping) break;
+            }
+            if (!ok) UE_LOG(LogRpgWire, Warning, TEXT("EVENTS ended %s"), UTF8_TO_TCHAR(error.c_str()));
+            if (!lagged) break;
+        }
+    });
+}
+
+StoryReader::~StoryReader() { Stop(); }
+
+void StoryReader::Stop()
+{
+    const std::lock_guard<std::mutex> stop(state_->stop_lock);
+    {
+        const std::lock_guard<std::mutex> lock(state_->context_lock);
+        state_->stopping = true;
+        if (state_->current) state_->current->TryCancel();
+    }
+    if (state_->reader.joinable()) state_->reader.join();
 }
 
 bool Session::Roster(const std::string& session, const std::string& member, std::vector<Member>* out, std::string* error)

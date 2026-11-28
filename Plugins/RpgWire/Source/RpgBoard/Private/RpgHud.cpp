@@ -102,7 +102,10 @@ void ARpgHud::RebuildWidgets(const FRpgPanelModel& Model)
     const int32 Start = bDebugSelected ? 0 : FMath::Max(0, Lines.Num() - 8);
     VisibleEvents = bDebugSelected ? 0 : Lines.Num() - Start;
     for (int32 Index = Start; Index < Lines.Num(); ++Index)
+    {
+        if (!bDebugSelected) UE_LOG(LogRpgPlay, Display, TEXT("EVENTS show %s"), *Lines[Index]);
         EventList->AddSlot()[SNew(STextBlock).Font(Font).Text(FText::FromString(Lines[Index])).AutoWrapText(true)];
+    }
     EventList->ScrollToEnd();
 
     Rows->AddSlot().AutoHeight()[SAssignNew(Bar, SHorizontalBox)];
