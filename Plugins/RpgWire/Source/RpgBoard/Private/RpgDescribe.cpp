@@ -1,0 +1,116 @@
+#include "RpgDescribe.h"
+#include "RpgPlay.h"
+#include "RpgSession.h"
+
+namespace
+{
+FString EventString(const std::string& Value) { return FString(UTF8_TO_TCHAR(Value.c_str())); }
+
+FString EventName(const std::string& Name, const std::string& Id)
+{
+    return EventString(Name.empty() ? Id : Name);
+}
+
+FString Frame(const FString& Subject, const FString& Verb)
+{
+    if (Subject.IsEmpty()) return Verb;
+    return Verb.IsEmpty() ? Subject : Subject + TEXT(" ") + Verb;
+}
+}
+
+FString DescribeAct(const rpgwire::Act& Event, const FRpgPanelModel&)
+{
+    using Kind = rpgwire::Act::Kind;
+    const FString Subject = EventName(Event.subject_name, Event.subject);
+    const FString Target = EventName(Event.target_name, Event.target);
+    const FString Verb = EventString(Event.verb);
+    if (Event.refused)
+    {
+        const FString FrameText = Frame(Subject, Verb);
+        return FrameText.IsEmpty() ? EventString(Event.refusal) : FrameText + TEXT(": ") + EventString(Event.refusal);
+    }
+    FString Line = EventString(Event.text);
+    if (Line.IsEmpty()) switch (Event.display)
+    {
+        case Kind::Speech:
+            Line = Frame(Subject.IsEmpty() ? TEXT("Someone") : Subject, Event.speech_verb.empty() ? TEXT("says") : EventString(Event.speech_verb));
+            if (!Target.IsEmpty()) Line += TEXT(" to ") + Target;
+            if (!Event.words.empty()) Line += TEXT(": \"") + EventString(Event.words) + TEXT("\"");
+            break;
+        case Kind::Answer: Line = Event.words.empty() ? Frame(Subject, Verb) : EventString(Event.words); break;
+        case Kind::Walk: Line = Frame(Subject, TEXT("walks")); break;
+        case Kind::Stay: Line = Frame(Subject, TEXT("waits")); break;
+        case Kind::Attack: Line = Frame(Frame(Subject, TEXT("strikes")), Target); break;
+        case Kind::Join: Line = Frame(Subject, TEXT("joins")); break;
+        default: Line = Frame(Subject, Verb); break;
+    }
+    if (!Event.roll_line.empty()) Line += (Line.IsEmpty() ? FString() : FString(TEXT(" · "))) + EventString(Event.roll_line);
+    return Line;
+}
+
+void AppendEvent(TArray<FString>& Events, FString Line)
+{
+    if (!Line.IsEmpty()) Events.Add(MoveTemp(Line));
+}
+
+#if WITH_DEV_AUTOMATION_TESTS
+#include "Misc/AutomationTest.h"
+
+#define RPG_EVENT_TEST(Class, Name) \
+    IMPLEMENT_SIMPLE_AUTOMATION_TEST(Class, "RpgClient.RpgBoard.Events." Name, \
+        EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+RPG_EVENT_TEST(FSpeechWordsTest, "SpeechUsesTheEnginesWords")
+bool FSpeechWordsTest::RunTest(const FString& Parameters)
+{
+    rpgwire::Act Event;
+    Event.display = rpgwire::Act::Kind::Speech;
+    Event.subject_name = "captain";
+    Event.words = "You there. Nobody passes this gate without my say.";
+    return TestEqual(TEXT("the authored speech survives unchanged"), DescribeAct(Event, {}),
+        FString(TEXT("captain says: \"You there. Nobody passes this gate without my say.\"")));
+}
+
+RPG_EVENT_TEST(FAttackWordsTest, "AttackNamesTargetAndRoll")
+bool FAttackWordsTest::RunTest(const FString& Parameters)
+{
+    rpgwire::Act Event;
+    Event.display = rpgwire::Act::Kind::Attack;
+    Event.subject = "gate-1";
+    Event.target = "alice";
+    Event.roll_line = "Longsword 20 vs AC 13 — hit";
+    return TestEqual(TEXT("uses target and supplied roll"), DescribeAct(Event, {}),
+        FString(TEXT("gate-1 strikes alice · Longsword 20 vs AC 13 — hit")));
+}
+
+RPG_EVENT_TEST(FRefusalWordsTest, "RefusalIsShownAsTheEngineSaidIt")
+bool FRefusalWordsTest::RunTest(const FString& Parameters)
+{
+    rpgwire::Act Event;
+    Event.subject = "alice";
+    Event.verb = "walk";
+    Event.refused = true;
+    Event.refusal = "the gate holds";
+    return TestEqual(TEXT("uses refusal, not a successful walk"), DescribeAct(Event, {}),
+        FString(TEXT("alice walk: the gate holds")));
+}
+
+RPG_EVENT_TEST(FUnknownActWordsTest, "UnknownVerbIsFramedNotInvented")
+bool FUnknownActWordsTest::RunTest(const FString& Parameters)
+{
+    rpgwire::Act Event;
+    Event.subject_name = "Alice";
+    Event.verb = "unbar";
+    return TestEqual(TEXT("only the subject and the verb"), DescribeAct(Event, {}), FString(TEXT("Alice unbar")));
+}
+
+RPG_EVENT_TEST(FEventsNewestLastTest, "NewestLast")
+bool FEventsNewestLastTest::RunTest(const FString& Parameters)
+{
+    TArray<FString> Lines;
+    AppendEvent(Lines, TEXT("first"));
+    AppendEvent(Lines, TEXT("second"));
+    AppendEvent(Lines, TEXT("third"));
+    return TestTrue(TEXT("delivery order is display order"), Lines == TArray<FString>{TEXT("first"), TEXT("second"), TEXT("third")});
+}
+#endif
