@@ -50,7 +50,9 @@ FString DescribeAct(const rpgwire::Act& Event, const FRpgPanelModel&)
 
 void AppendEvent(TArray<FString>& Events, FString Line)
 {
-    if (!Line.IsEmpty()) Events.Add(MoveTemp(Line));
+    if (Line.IsEmpty()) return;
+    if (Events.Num() >= 8) Events.RemoveAt(0, Events.Num() - 7);
+    Events.Add(MoveTemp(Line));
 }
 
 #if WITH_DEV_AUTOMATION_TESTS
@@ -112,5 +114,16 @@ bool FEventsNewestLastTest::RunTest(const FString& Parameters)
     AppendEvent(Lines, TEXT("second"));
     AppendEvent(Lines, TEXT("third"));
     return TestTrue(TEXT("delivery order is display order"), Lines == TArray<FString>{TEXT("first"), TEXT("second"), TEXT("third")});
+}
+#endif
+
+#if WITH_DEV_AUTOMATION_TESTS
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPanelEventCapTest, "RpgClient.RpgBoard.Panel.EventsListIsCappedAtEightNewestLast",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FPanelEventCapTest::RunTest(const FString& Parameters)
+{
+    TArray<FString> Lines;
+    for (int32 Index = 0; Index < 11; ++Index) AppendEvent(Lines, FString::FromInt(Index));
+    return TestTrue(TEXT("only the newest eight, in arrival order"), Lines.Num() == 8 && Lines[0] == TEXT("3") && Lines.Last() == TEXT("10"));
 }
 #endif

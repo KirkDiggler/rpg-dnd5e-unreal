@@ -6,6 +6,8 @@
 class SWidget;
 class SVerticalBox;
 class SButton;
+class SHorizontalBox;
+class SScrollBox;
 class URpgPlay;
 struct FRpgPanelModel;
 
@@ -27,6 +29,19 @@ private:
     TWeakObjectPtr<URpgPlay> Play;
     TSharedPtr<SWidget> Root;
     TSharedPtr<SVerticalBox> Rows;
+    TSharedPtr<SVerticalBox> EventFrame;
+    TSharedPtr<SScrollBox> EventList;
+    TSharedPtr<SHorizontalBox> Bar;
+    TSharedPtr<SButton> DebugTab;
+    bool bDebugSelected = false;
+    int32 VisibleEvents = 0;
+    void RebuildWidgets(const FRpgPanelModel& Model);
+    void SelectDebug(bool bDebug);
+#if WITH_DEV_AUTOMATION_TESTS
+    friend class FBarBottomTest;
+    friend class FPanelDebugTabTest;
+    friend class FCommitRightTest;
+#endif
     TSharedPtr<FRpgPanelModel> Panel;
     TArray<TPair<FString, TSharedPtr<SButton>>> Buttons;
     bool bRecordVisible = false;
