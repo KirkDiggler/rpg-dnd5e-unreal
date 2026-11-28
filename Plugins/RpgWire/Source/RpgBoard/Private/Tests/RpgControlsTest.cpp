@@ -14,8 +14,40 @@ bool FRpgNoEndTurnKeyTest::RunTest(const FString& Parameters)
     UWorld* World = UWorld::CreateWorld(EWorldType::Game, false);
     auto* PC = World->SpawnActor<ARpgPlayerController>();
     if (!PC->InputComponent) PC->SetupInputComponent();
+    // Lock the complete discrete chord/event surface: held controls must have
+    // both edges, and an extra action (e.g. E -> End Turn) cannot hide in it.
+    TSet<TPair<FKey, EInputEvent>> Expected;
+    for (const FKey& Key : {EKeys::LeftMouseButton, EKeys::F, EKeys::Escape})
+        Expected.Add({Key, IE_Pressed});
+    const TMap<FKey, bool ARpgPlayerController::*> Held{
+        {EKeys::Q, &ARpgPlayerController::bQHeld}, {EKeys::E, &ARpgPlayerController::bEHeld},
+        {EKeys::W, &ARpgPlayerController::bWHeld}, {EKeys::A, &ARpgPlayerController::bAHeld},
+        {EKeys::S, &ARpgPlayerController::bSHeld}, {EKeys::D, &ARpgPlayerController::bDHeld},
+        {EKeys::RightMouseButton, &ARpgPlayerController::bPanHeld},
+        {EKeys::MiddleMouseButton, &ARpgPlayerController::bOrbitHeld},
+    };
+    for (const auto& Entry : Held)
+    {
+        Expected.Add({Entry.Key, IE_Pressed});
+        Expected.Add({Entry.Key, IE_Released});
+    }
     for (const FInputKeyBinding& Binding : PC->InputComponent->KeyBindings)
-        TestFalse(TEXT("E has no discrete action binding"), Binding.Chord.Key == EKeys::E);
+    {
+        const FKey& Key = Binding.Chord.Key;
+        TestEqual(FString::Printf(TEXT("one unmodified binding for %s / %d"), *Key.ToString(), int32(Binding.KeyEvent)),
+            Expected.Remove({Key, Binding.KeyEvent}), 1);
+        TestTrue(TEXT("no chord modifiers"), !Binding.Chord.bShift && !Binding.Chord.bCtrl && !Binding.Chord.bAlt && !Binding.Chord.bCmd);
+        if (const auto* Flag = Held.Find(Key))
+        {
+            const bool bPressed = Binding.KeyEvent == IE_Pressed;
+            PC->*(*Flag) = !bPressed;
+            Binding.KeyDelegate.Execute(Key);
+            TestEqual(Key.ToString() + TEXT(" updates its held flag"), PC->*(*Flag), bPressed);
+        }
+    }
+    TestEqual(TEXT("all held inputs and discrete actions are bound"), Expected.Num(), 0);
+    TestTrue(TEXT("the only axis key binding is the wheel"), PC->InputComponent->AxisKeyBindings.Num() == 1 &&
+        PC->InputComponent->AxisKeyBindings[0].AxisKey == EKeys::MouseWheelAxis);
     World->DestroyWorld(false);
     return !HasAnyErrors();
 }

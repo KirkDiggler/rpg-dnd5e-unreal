@@ -13,6 +13,7 @@ class RPGBOARD_API ARpgPlayerController final : public APlayerController
 
 public:
     void SetupInputComponent() override;
+    void FlushPressedKeys() override;
     void Adopt(ARpgBoard* InBoard, URpgPlay* InPlay);
     void ClickAtCell(const FIntPoint& Cell);
     void PlayerTick(float DeltaSeconds) override;
@@ -30,6 +31,14 @@ private:
     void BeginOrbit();
     void EndOrbit();
     void OnFollow();
+    template<bool ARpgPlayerController::*Held, bool Down>
+    void SetHeld() { this->*Held = Down; }
+
+    template<bool ARpgPlayerController::*Held>
+    void BindHeldKey(const FKey& Key);
+
+    bool bQHeld = false, bEHeld = false;
+    bool bWHeld = false, bAHeld = false, bSHeld = false, bDHeld = false;
     bool bPanHeld = false, bOrbitHeld = false;
     void ClickRay(const FVector& Origin, const FVector& Direction);
     UPROPERTY() TObjectPtr<ARpgBoard> Board;

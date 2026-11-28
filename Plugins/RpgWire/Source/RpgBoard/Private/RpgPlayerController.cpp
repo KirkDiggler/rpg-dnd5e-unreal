@@ -8,6 +8,13 @@
 #include "RpgLook.h"
 #include "RpgPlay.h"
 
+template<bool ARpgPlayerController::*Held>
+void ARpgPlayerController::BindHeldKey(const FKey& Key)
+{
+    InputComponent->BindKey(Key, IE_Pressed, this, &ARpgPlayerController::SetHeld<Held, true>);
+    InputComponent->BindKey(Key, IE_Released, this, &ARpgPlayerController::SetHeld<Held, false>);
+}
+
 void ARpgPlayerController::SetupInputComponent()
 {
     Super::SetupInputComponent();
@@ -19,6 +26,18 @@ void ARpgPlayerController::SetupInputComponent()
     InputComponent->BindKey(EKeys::F, IE_Pressed, this, &ARpgPlayerController::OnFollow);
     InputComponent->BindAxisKey(EKeys::MouseWheelAxis, this, &ARpgPlayerController::OnWheel);
     InputComponent->BindKey(EKeys::Escape, IE_Pressed, this, &ARpgPlayerController::OnLeave);
+    BindHeldKey<&ARpgPlayerController::bQHeld>(EKeys::Q);
+    BindHeldKey<&ARpgPlayerController::bEHeld>(EKeys::E);
+    BindHeldKey<&ARpgPlayerController::bWHeld>(EKeys::W);
+    BindHeldKey<&ARpgPlayerController::bAHeld>(EKeys::A);
+    BindHeldKey<&ARpgPlayerController::bSHeld>(EKeys::S);
+    BindHeldKey<&ARpgPlayerController::bDHeld>(EKeys::D);
+}
+
+void ARpgPlayerController::FlushPressedKeys()
+{
+    Super::FlushPressedKeys();
+    bQHeld = bEHeld = bWHeld = bAHeld = bSHeld = bDHeld = bPanHeld = bOrbitHeld = false;
 }
 
 void ARpgPlayerController::Adopt(ARpgBoard* InBoard, URpgPlay* InPlay)
@@ -80,16 +99,11 @@ void ARpgPlayerController::PlayerTick(float DeltaSeconds)
 {
     Super::PlayerTick(DeltaSeconds);
     if (!IsValid(Play) || !PlayerInput) return;
-    const auto Axis = [this](const FKey& Positive, const FKey& Negative)
-    {
-        return float(IsInputKeyDown(Positive)) - float(IsInputKeyDown(Negative));
-    };
-    RotateInput(Axis(EKeys::E, EKeys::Q), DeltaSeconds);
+    RotateInput(float(bEHeld) - float(bQHeld), DeltaSeconds);
     float Dx = 0.f, Dy = 0.f;
     GetInputMouseDelta(Dx, Dy);
-    if (bOrbitHeld && IsInputKeyDown(EKeys::MiddleMouseButton)) Play->Orbit(Dx * 0.25f, Dy * 0.25f);
-    const float PanX = Axis(EKeys::D, EKeys::A) * 900.f * DeltaSeconds;
-    const float PanY = Axis(EKeys::W, EKeys::S) * 900.f * DeltaSeconds;
-    const bool Drag = bPanHeld && IsInputKeyDown(EKeys::RightMouseButton);
-    Play->Pan(PanX - (Drag ? 4.f * Dx : 0.f), PanY - (Drag ? 4.f * Dy : 0.f));
+    if (bOrbitHeld) Play->Orbit(Dx * 0.25f, Dy * 0.25f);
+    const float PanX = (float(bDHeld) - float(bAHeld)) * 900.f * DeltaSeconds;
+    const float PanY = (float(bWHeld) - float(bSHeld)) * 900.f * DeltaSeconds;
+    Play->Pan(PanX - (bPanHeld ? 4.f * Dx : 0.f), PanY - (bPanHeld ? 4.f * Dy : 0.f));
 }
