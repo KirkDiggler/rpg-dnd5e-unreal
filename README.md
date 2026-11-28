@@ -181,9 +181,22 @@ is used, never a working tree.
 
 Scenario logs name `COLOUR`, `WALLS`, `GROUND`, `FLOOR`, `VIEW`, `FACTIONS` and `SHOT` as observable facts.
 
-The engine's test server is rpg-api's `TestUESpikeServe`, in
-`internal/integration/session/`; it listens on `UE_SPIKE_ADDR` and writes
-the runs' details to `UE_SPIKE_INFO`.
+The engine's test server is pinned to rpg-api commit `cf7c60e`, which
+serves Session, Record, and Story on the fixture listener. From the rpg-api
+checkout, start a fresh fixture before each scenario pass:
+
+```sh
+git fetch origin dev
+git worktree add --detach .worktrees/s7-server cf7c60e
+cd .worktrees/s7-server
+UE_SPIKE_ADDR=127.0.0.1:50151 UE_SPIKE_INFO="$HOME/UnrealEngine/.ue-spike-info.json" \
+  go test ./internal/integration/session/ -run '^TestUESpikeServe$' -v -count=1 -timeout 3h
+```
+
+Wait for `UE SPIKE READY`, then use `scripts/play.sh` from the client.
+For server-backed automation, set `RPGWIRE_TEST_ADDR=127.0.0.1:50151`
+and `RPGWIRE_TEST_INFO="$HOME/UnrealEngine/.ue-spike-info.json"`.
+Stop the running fixture with `fuser -k 50151/tcp` before restarting it.
 
 ## Rules this repository keeps
 
