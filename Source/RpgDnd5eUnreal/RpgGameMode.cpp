@@ -210,9 +210,9 @@ void ARpgGameMode::Inject(const FString& Command, const TArray<FString>& Args)
     else if (Command == TEXT("verb") && Args.Num() == 1)
     {
         if (Args[0] == TEXT("attack")) Play->PressVerb(1);
-        else if (Args[0] == TEXT("move")) Play->PressVerb(2);
         else if (Args[0] == TEXT("end-turn")) Play->PressVerb(3);
         else if (Args[0] == TEXT("wait")) Play->PressVerb(URpgPlay::WaitVerb);
+        else UE_LOG(LogRpgPlay, Display, TEXT("VERB unsupported %s"), *Args[0]);
     }
     else if (Command == TEXT("exit") && Args.IsEmpty())
     {
