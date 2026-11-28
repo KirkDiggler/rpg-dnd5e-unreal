@@ -14,6 +14,8 @@
 #include <grpcpp/channel.h>
 #include <grpcpp/client_context.h>
 
+#include <cstdint>
+#include <functional>
 #include <map>
 #include <memory>
 #include <string>
@@ -118,6 +120,24 @@ struct Sighting
     bool has_position = false; // live or remembered placement; false for known-of
 };
 
+// One act addressed to the seated reader. Names come only from its roster.
+struct Act
+{
+    enum class Kind { Other, Walk, Attack, Speech, Answer, Stay, Join };
+    std::string id;
+    std::uint64_t at = 0;
+    std::string act;
+    std::string verb;
+    int family = 0;
+    bool refused = false;
+    std::string refusal;
+    std::string subject, subject_name, target, target_name;
+    std::string words, roll_line, text;
+    int kind = 0; // generated oneof case, for diagnostics
+    Kind display = Kind::Other;
+    std::string speech_verb;
+};
+
 class RPGWIRE_API Session
 {
 public:
@@ -180,6 +200,14 @@ public:
     // from the start); at most `limit` beats (0: the engine's own page).
     bool Record(const std::string& session, const std::string& member, const std::string& after_id, int limit,
                 std::vector<RecordBeat>* out, std::string* error);
+
+    // Runs until the server closes, or the owner cancels context. Callbacks
+    // run on this reader's thread; acts arrive only from complete id runs.
+    bool StreamEvents(const std::string& session, const std::string& member, const std::string& after_id,
+                      const std::vector<Member>& roster, grpc::ClientContext& context,
+                      const std::function<void(const Act&)>& on_act,
+                      const std::function<void(const std::string&)>& on_lagged,
+                      const std::function<void()>& on_restarted, std::string* error);
 
     bool View(const std::string& session, const std::string& member, std::vector<Sighting>* out, std::string* error);
 

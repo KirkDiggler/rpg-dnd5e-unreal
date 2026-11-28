@@ -8,6 +8,7 @@
 #include "dnd5e/api/lobby/v1alpha1/service.grpc.pb.h"
 #include "dnd5e/api/session/v1alpha1/service.grpc.pb.h"
 #include "dnd5e/api/session/v1alpha2/record_service.grpc.pb.h"
+#include "dnd5e/api/session/v1alpha2/story_service.grpc.pb.h"
 #include "dnd5e/api/v1alpha1/character.grpc.pb.h"
 
 namespace rpgwire
@@ -365,6 +366,45 @@ bool Session::Record(const std::string& session, const std::string& member, cons
         beat.beat = event.beat();
         beat.fields_json = event.fields_json();
         out->push_back(beat);
+    }
+    return true;
+}
+
+bool Session::StreamEvents(const std::string& session, const std::string& member, const std::string& after_id,
+                           const std::vector<Member>& roster, grpc::ClientContext& context,
+                           const std::function<void(const Act&)>& on_act,
+                           const std::function<void(const std::string&)>& on_lagged,
+                           const std::function<void()>& on_restarted, std::string* error)
+{
+    context.AddMetadata("authorization", "Dev " + options_.player_id);
+    auto stub = v2::StoryService::NewStub(channel_);
+    v2::StreamEventsRequest request;
+    request.set_session(session);
+    request.set_member(member);
+    request.set_after_id(after_id);
+    auto reader = stub->StreamEvents(&context, request);
+    v2::StreamEventsResponse response;
+    std::vector<Act> run;
+    while (reader->Read(&response))
+    {
+        if (response.has_act())
+        {
+            ReadAct(response.act(), run.emplace_back(), roster);
+            if (response.act().run_end())
+            {
+                for (const Act& act : run) on_act(act);
+                run.clear();
+            }
+        }
+        else if (response.has_lagged()) on_lagged(response.lagged().last_id());
+        else if (response.has_restarted()) on_restarted();
+    }
+    const auto status = reader->Finish();
+    if (!status.ok()) return Refused(status, "StreamEvents", error);
+    if (!run.empty())
+    {
+        if (error) *error = "StreamEvents: incomplete act run";
+        return false;
     }
     return true;
 }

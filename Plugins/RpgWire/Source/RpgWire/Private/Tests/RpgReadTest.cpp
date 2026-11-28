@@ -3,6 +3,7 @@
 #include "Misc/AutomationTest.h"
 #include "RpgRead.h"
 #include "dnd5e/api/session/v1alpha1/types.pb.h"
+#include "dnd5e/api/session/v1alpha2/act.pb.h"
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FRpgReadMemberTest, "RpgWire.Read.AMembersEveryFieldComesFromTheWire", EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
 bool FRpgReadMemberTest::RunTest(const FString& Parameters)
@@ -70,6 +71,56 @@ bool FRpgReadSightingTest::RunTest(const FString& Parameters)
     rpgwire::ReadSighting(empty, emptyOut);
     TestTrue(TEXT("origin is a present position"), emptyOut.has_position && emptyOut.cell == rpgwire::Cell(0, 0));
     TestEqual(TEXT("unknown standing"), emptyOut.standing, 0);
+    return !HasAnyErrors();
+}
+
+namespace story = dnd5e::api::session::v1alpha2;
+
+#define RPG_ACT_READ_TEST(Class, Name) \
+    IMPLEMENT_SIMPLE_AUTOMATION_TEST(Class, "RpgWire.Read." Name, \
+        EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+RPG_ACT_READ_TEST(FReadActWords, "ReadActCarriesTheVerbAndTheWords")
+bool FReadActWords::RunTest(const FString& Parameters)
+{
+    story::Act wire;
+    wire.set_verb("speech");
+    wire.mutable_table_answer()->set_narration("The brass latch clicks.");
+    rpgwire::Act out;
+    rpgwire::ReadAct(wire, out);
+    TestTrue(TEXT("verb is carried verbatim"), out.verb == "speech");
+    TestTrue(TEXT("words are carried verbatim"), out.words == "The brass latch clicks.");
+    return !HasAnyErrors();
+}
+
+RPG_ACT_READ_TEST(FReadActRefusal, "ReadActCarriesRefusal")
+bool FReadActRefusal::RunTest(const FString& Parameters)
+{
+    story::Act wire;
+    wire.set_refused(true);
+    wire.set_refusal("unknown beat");
+    rpgwire::Act out;
+    rpgwire::ReadAct(wire, out);
+    TestTrue(TEXT("refused"), out.refused);
+    TestTrue(TEXT("refusal is carried verbatim"), out.refusal == "unknown beat");
+    return !HasAnyErrors();
+}
+
+RPG_ACT_READ_TEST(FReadActRoster, "ReadActNamesTheSubjectFromTheRoster")
+bool FReadActRoster::RunTest(const FString& Parameters)
+{
+    story::Act wire;
+    auto* mover = wire.mutable_walk()->mutable_mover();
+    mover->set_id("actor-1");
+    rpgwire::Act out;
+    rpgwire::ReadAct(wire, out);
+    TestTrue(TEXT("subject id is carried"), out.subject == "actor-1");
+    TestTrue(TEXT("no roster entry, no name"), out.subject_name.empty());
+    rpgwire::Member member;
+    member.id = "actor-1";
+    member.name = "Roster Name";
+    rpgwire::ReadAct(wire, out, {member});
+    TestTrue(TEXT("name comes only from the roster"), out.subject_name == "Roster Name");
     return !HasAnyErrors();
 }
 #endif

@@ -1,5 +1,7 @@
 #include "RpgRead.h"
 #include "dnd5e/api/session/v1alpha1/types.pb.h"
+#include "dnd5e/api/session/v1alpha2/act.pb.h"
+#include <algorithm>
 
 namespace rpgwire
 {
@@ -36,5 +38,119 @@ void ReadSighting(const v1::Sighting& wire, Sighting& out)
     out.has_position = wire.seen().has_position();
     out.cell = Cell(static_cast<int>(wire.seen().position().x()), static_cast<int>(wire.seen().position().y()));
     out.standing = static_cast<int>(wire.seen().standing());
+}
+
+namespace v2 = dnd5e::api::session::v1alpha2;
+namespace
+{
+std::string RollLine(const v2::Roll& roll, const std::string& label, const char* against, const char* verdict = "")
+{
+    if (roll.of() > 0) return "d" + std::to_string(roll.of()) + ": " + std::to_string(roll.total());
+    std::string line = (label.empty() ? "" : label + " ") + std::to_string(roll.total());
+    if (roll.has_against()) line += std::string(" vs ") + against + " " + std::to_string(roll.against());
+    if (*verdict) line += std::string(" — ") + verdict;
+    else if (roll.has_beaten()) line += roll.beaten() ? " — beaten" : " — not beaten";
+    return line;
+}
+
+std::string RosterName(const std::vector<Member>& roster, const std::string& id)
+{
+    if (id.empty()) return {};
+    const auto found = std::find_if(roster.begin(), roster.end(), [&id](const Member& m) { return m.id == id; });
+    return found == roster.end() ? std::string{} : found->name;
+}
+}
+
+void ReadAct(const v2::Act& wire, Act& out, const std::vector<Member>& roster)
+{
+    out = {};
+    out.id = wire.id();
+    out.at = wire.at();
+    out.act = wire.act();
+    out.verb = wire.verb();
+    out.family = static_cast<int>(wire.family());
+    out.refused = wire.refused();
+    out.refusal = wire.refusal();
+    out.kind = static_cast<int>(wire.body_case());
+    switch (wire.body_case())
+    {
+        case v2::Act::kWalk:
+            out.display = Act::Kind::Walk;
+            out.subject = wire.walk().mover().id();
+            break;
+        case v2::Act::kAttack:
+        {
+            out.display = Act::Kind::Attack;
+            const auto& attack = wire.attack();
+            out.subject = attack.by().id();
+            out.target = attack.to().id();
+            if (attack.has_roll())
+                out.roll_line = RollLine(attack.roll(), attack.attack().name(), "AC",
+                    attack.critical() ? "critical hit" : attack.outcome() == v2::ATTACK_OUTCOME_HIT ? "hit" :
+                    attack.outcome() == v2::ATTACK_OUTCOME_MISS ? "miss" : "");
+            if (attack.has_ward() && attack.ward().has_roll())
+                out.roll_line = RollLine(attack.ward().roll(), attack.ward().ability() + " save", "DC");
+            break;
+        }
+        case v2::Act::kSpeech:
+        {
+            out.display = Act::Kind::Speech;
+            const auto& speech = wire.speech();
+            out.subject = speech.speaker().id();
+            out.target = speech.spoken_to().id();
+            out.words = speech.words();
+            switch (speech.loudness())
+            {
+                case v2::LOUDNESS_WHISPER: out.speech_verb = "whispers"; if (!speech.has_words() && out.subject.empty()) out.text = "You hear a voice whispering"; break;
+                case v2::LOUDNESS_SHOUT: out.speech_verb = "shouts"; if (!speech.has_words() && out.subject.empty()) out.text = "You hear a voice shouting"; break;
+                case v2::LOUDNESS_SCREAM: out.speech_verb = "screams"; if (!speech.has_words() && out.subject.empty()) out.text = "You hear a scream"; break;
+                default: out.speech_verb = "says"; if (!speech.has_words() && out.subject.empty()) out.text = "You hear a voice"; break;
+            }
+            if (speech.has_roll()) out.roll_line = out.subject.empty() ? "someone rolled " + std::to_string(speech.roll().total()) : RollLine(speech.roll(), speech.skill(), "DC");
+            break;
+        }
+        case v2::Act::kTableAnswer:
+        {
+            out.display = Act::Kind::Answer;
+            const auto& answer = wire.table_answer();
+            out.subject = answer.who().id();
+            out.words = answer.narration().empty() ? answer.word() : answer.narration();
+            if (answer.has_roll()) out.roll_line = RollLine(answer.roll(), "", "DC");
+            break;
+        }
+        case v2::Act::kStay:
+            out.subject = wire.stay().member().id();
+            if (wire.stay().cause() == "encounter:intent:wait" || wire.verb() == "wait" || wire.verb() == "stay")
+                out.display = Act::Kind::Stay;
+            break;
+        case v2::Act::kClock:
+            if (wire.clock().mark() == v2::CLOCK_MARK_JOINED)
+            {
+                out.display = Act::Kind::Join;
+                out.subject = wire.clock().member().id();
+            }
+            else out.subject = wire.clock().turn().member().id();
+            break;
+        case v2::Act::kCast: out.subject = wire.cast().by().id(); break;
+        case v2::Act::kActivate: out.subject = wire.activate().by().id(); break;
+        case v2::Act::kDeathSave: out.subject = wire.death_save().by().id(); break;
+        case v2::Act::kLoot: out.subject = wire.loot().by().id(); break;
+        case v2::Act::kHold: out.subject = wire.hold().by().id(); break;
+        case v2::Act::kDrop: out.subject = wire.drop().by().id(); break;
+        case v2::Act::kDoor: out.subject = wire.door().by().id(); break;
+        case v2::Act::kEquip: out.subject = wire.equip().by().id(); break;
+        case v2::Act::kSneak:
+            out.subject = wire.sneak().by().id();
+            if (wire.sneak().has_roll()) out.roll_line = RollLine(wire.sneak().roll(), "Stealth", "DC");
+            break;
+        case v2::Act::kRest: out.subject = wire.rest().by().id(); break;
+        case v2::Act::kState: out.subject = wire.state().party().id(); break;
+        case v2::Act::kRelocate: out.subject = wire.relocate().mover().id(); break;
+        case v2::Act::kBarred: out.subject = wire.barred().mover().id(); break;
+        case v2::Act::kInteract: out.subject = wire.interact().actor().id(); break;
+        default: break; // the retired speak body no longer carries player speech
+    }
+    out.subject_name = RosterName(roster, out.subject);
+    out.target_name = RosterName(roster, out.target);
 }
 }
