@@ -114,8 +114,24 @@ void ReadAct(const v2::Act& wire, Act& out, const std::vector<Member>& roster)
             out.display = Act::Kind::Answer;
             const auto& answer = wire.table_answer();
             out.subject = answer.who().id();
-            out.words = answer.narration().empty() ? answer.word() : answer.narration();
-            if (answer.has_roll()) out.roll_line = RollLine(answer.roll(), "", "DC");
+            if (answer.has_dealt())
+            {
+                out.display = Act::Kind::Temper;
+                out.target = out.subject;
+                out.subject = answer.dealt().faction().id();
+                out.detail = answer.dealt().temper();
+                if (answer.dealt().has_roll()) out.roll_line = RollLine(answer.dealt().roll(), "", "DC");
+            }
+            else
+            {
+                out.words = answer.word();
+                if (!answer.narration().empty())
+                {
+                    out.display = Act::Kind::Narration;
+                    out.words = answer.narration();
+                }
+                if (answer.has_roll()) out.roll_line = RollLine(answer.roll(), "", "DC");
+            }
             break;
         }
         case v2::Act::kStay:
@@ -135,9 +151,19 @@ void ReadAct(const v2::Act& wire, Act& out, const std::vector<Member>& roster)
         case v2::Act::kActivate: out.subject = wire.activate().by().id(); break;
         case v2::Act::kDeathSave: out.subject = wire.death_save().by().id(); break;
         case v2::Act::kLoot: out.subject = wire.loot().by().id(); break;
-        case v2::Act::kHold: out.subject = wire.hold().by().id(); break;
+        case v2::Act::kHold:
+            out.display = Act::Kind::Hold;
+            out.subject = wire.hold().by().id();
+            out.words = wire.hold().prop().id();
+            break;
         case v2::Act::kDrop: out.subject = wire.drop().by().id(); break;
-        case v2::Act::kDoor: out.subject = wire.door().by().id(); break;
+        case v2::Act::kDoor:
+            out.display = Act::Kind::Door;
+            out.subject = wire.door().by().id();
+            out.words = wire.door().door();
+            out.detail = wire.door().state();
+            if (wire.door().has_roll()) out.roll_line = RollLine(wire.door().roll(), out.words, "DC");
+            break;
         case v2::Act::kEquip: out.subject = wire.equip().by().id(); break;
         case v2::Act::kSneak:
             out.subject = wire.sneak().by().id();

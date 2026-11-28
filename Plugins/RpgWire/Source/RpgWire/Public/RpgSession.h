@@ -123,7 +123,7 @@ struct Sighting
 // One act addressed to the seated reader. Names come only from its roster.
 struct Act
 {
-    enum class Kind { Other, Walk, Attack, Speech, Answer, Stay, Join };
+    enum class Kind { Other, Walk, Attack, Speech, Answer, Narration, Temper, Door, Hold, Stay, Join };
     std::string id;
     std::uint64_t at = 0;
     std::string act;
@@ -136,6 +136,7 @@ struct Act
     int kind = 0; // generated oneof case, for diagnostics
     Kind display = Kind::Other;
     std::string speech_verb;
+    std::string detail; // the authored door state or dealt temperament
 };
 
 class RPGWIRE_API Session

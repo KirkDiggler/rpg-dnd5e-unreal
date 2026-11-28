@@ -13,8 +13,7 @@ FString EventName(const std::string& Name, const std::string& Id)
 
 FString Frame(const FString& Subject, const FString& Verb)
 {
-    if (Subject.IsEmpty()) return Verb;
-    return Verb.IsEmpty() ? Subject : Subject + TEXT(" ") + Verb;
+    return Subject.IsEmpty() || Verb.IsEmpty() ? FString() : Subject + TEXT(" ") + Verb;
 }
 }
 
@@ -37,14 +36,30 @@ FString DescribeAct(const rpgwire::Act& Event, const FRpgPanelModel&)
             if (!Target.IsEmpty()) Line += TEXT(" to ") + Target;
             if (!Event.words.empty()) Line += TEXT(": \"") + EventString(Event.words) + TEXT("\"");
             break;
-        case Kind::Answer: Line = Event.words.empty() ? Frame(Subject, Verb) : EventString(Event.words); break;
+        case Kind::Answer:
+            if (!Subject.IsEmpty()) Line = Subject + TEXT(": ") + (Event.words.empty() ? TEXT("answers") : EventString(Event.words));
+            break;
+        case Kind::Narration: Line = EventString(Event.words); break;
+        case Kind::Temper:
+            if (!Subject.IsEmpty() && !Target.IsEmpty() && !Event.detail.empty())
+                Line = Subject + TEXT(" deals ") + Target + TEXT(" ") + EventString(Event.detail);
+            break;
+        case Kind::Door:
+            if (!Event.words.empty() && !Event.detail.empty())
+                Line = (Subject.IsEmpty() ? FString(TEXT("Someone")) : Subject) + TEXT(": the ") +
+                    EventString(Event.words).Replace(TEXT("_"), TEXT(" ")).Replace(TEXT("-"), TEXT(" ")) + TEXT(" is ") + EventString(Event.detail);
+            break;
+        case Kind::Hold:
+            if (!Event.words.empty())
+                Line = Frame(Subject, TEXT("holds the ") + EventString(Event.words).Replace(TEXT("_"), TEXT(" ")).Replace(TEXT("-"), TEXT(" ")));
+            break;
         case Kind::Walk: Line = Frame(Subject, TEXT("walks")); break;
         case Kind::Stay: Line = Frame(Subject, TEXT("waits")); break;
         case Kind::Attack: Line = Frame(Frame(Subject, TEXT("strikes")), Target); break;
         case Kind::Join: Line = Frame(Subject, TEXT("joins")); break;
         default: Line = Frame(Subject, Verb); break;
     }
-    if (!Event.roll_line.empty()) Line += (Line.IsEmpty() ? FString() : FString(TEXT(" · "))) + EventString(Event.roll_line);
+    if (!Line.IsEmpty() && !Event.roll_line.empty()) Line += TEXT(" · ") + EventString(Event.roll_line);
     return Line;
 }
 
@@ -125,5 +140,31 @@ bool FPanelEventCapTest::RunTest(const FString& Parameters)
     TArray<FString> Lines;
     for (int32 Index = 0; Index < 11; ++Index) AppendEvent(Lines, FString::FromInt(Index));
     return TestTrue(TEXT("only the newest eight, in arrival order"), Lines.Num() == 8 && Lines[0] == TEXT("3") && Lines.Last() == TEXT("10"));
+}
+#endif
+
+#if WITH_DEV_AUTOMATION_TESTS
+RPG_EVENT_TEST(FSubjectlessActWordsTest, "SubjectlessActIsNotABareVerb")
+bool FSubjectlessActWordsTest::RunTest(const FString& Parameters)
+{
+    rpgwire::Act Event;
+    Event.verb = "move";
+    return TestTrue(TEXT("a subjectless move bookkeeping entry is not narrated as another move"),
+        DescribeAct(Event, {}).IsEmpty());
+}
+
+RPG_EVENT_TEST(FRollActWordsTest, "RollLineStaysWithItsAct")
+bool FRollActWordsTest::RunTest(const FString& Parameters)
+{
+    rpgwire::Act Event;
+    Event.roll_line = "d300: 1";
+    TestTrue(TEXT("a roll with no act frame cannot stand alone"), DescribeAct(Event, {}).IsEmpty());
+    Event.display = rpgwire::Act::Kind::Answer;
+    Event.words = "toward";
+    TestTrue(TEXT("a pick word alone does not frame a roll"), DescribeAct(Event, {}).IsEmpty());
+    Event.subject = "keep-2";
+    TestEqual(TEXT("a named pick keeps both its outcome and roll"), DescribeAct(Event, {}),
+        FString(TEXT("keep-2: toward · d300: 1")));
+    return !HasAnyErrors();
 }
 #endif
