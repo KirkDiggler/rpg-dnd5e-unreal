@@ -168,8 +168,15 @@ void ARpgGameMode::Inject(const FString& Command, const TArray<FString>& Args)
     }
     else if (Command == TEXT("key") && Args.Num() == 1 && Controller)
     {
-        if (Args[0] == TEXT("E")) Controller->OnEndTurn();
-        else if (Args[0] == TEXT("Escape")) Controller->OnLeave();
+        if (Args[0] == TEXT("Escape")) Controller->OnLeave();
+        else if (Args[0] == TEXT("Q")) Controller->RotateInput(-1.f, 1.f);
+        else if (Args[0] == TEXT("E")) Controller->RotateInput(1.f, 1.f);
+    }
+    else if (Command == TEXT("verb") && Args.Num() == 1)
+    {
+        if (Args[0] == TEXT("attack")) Play->PressVerb(1);
+        else if (Args[0] == TEXT("move")) Play->PressVerb(2);
+        else if (Args[0] == TEXT("end-turn")) Play->PressVerb(3);
     }
     else if (Command == TEXT("exit") && Args.IsEmpty())
     {

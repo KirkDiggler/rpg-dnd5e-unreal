@@ -30,6 +30,15 @@ public:
     void ClickCell(const FIntPoint& Cell);
     void ClickFigure(const FString& Member);
     void EndTurn();
+    void SetLevel(int32 Level);
+    void StepLevel(int32 Direction);
+    void Rotate(float Degrees);
+    void Orbit(float Yaw, float Pitch);
+    void Pan(float Dx, float Dy);
+    void ToggleFollow();
+    void CancelSelection();
+    void CancelOrLeave();
+    void PressVerb(int32 Verb);
     void Leave();
     bool WhoseTurn(FString& Out) const;
     void ReportStatus() const;
@@ -50,6 +59,8 @@ private:
     bool bJoined = false;
     bool bReady = false;
     bool bActing = false;
+    int32 ArmedVerb = 0;
+    void SetActingFromTurn();
     bool bLeaving = false;
 
     void AcceptBeat(const FString& Beat, const FString& Fields, const FString& Act);

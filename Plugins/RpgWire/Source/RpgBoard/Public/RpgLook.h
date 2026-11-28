@@ -7,6 +7,7 @@ struct FRpgCameraLevel { int32 DistCm; float PitchDeg; float FovDeg; float Heigh
 inline constexpr FRpgCameraLevel kRpgCameraLevels[] = {{760,-35,50,125}, {3300,-60,42,96}, {4500,-65,42,96}, {7500,-72,42,96}};
 inline constexpr float kRpgEaseSeconds = 0.5f, kRpgDeadZone = 0.4f;
 inline constexpr float kRpgTiltMinDeg = -80.f, kRpgTiltMaxDeg = -20.f;
+inline constexpr float kRpgRotateDegPerSecond = 70.f;
 inline constexpr int32 kRpgDefaultLevel = 1;
 inline const FLinearColor kPlayer = FLinearColor::FromSRGBColor(FColor(0x31,0x82,0xCE)), kPlayerActive = FLinearColor::FromSRGBColor(FColor(0x63,0xB3,0xED));
 inline const FLinearColor kMonster = FLinearColor::FromSRGBColor(FColor(0xE5,0x3E,0x3E)), kMonsterActive = FLinearColor::FromSRGBColor(FColor(0xFC,0x81,0x81));

@@ -7,6 +7,7 @@
 #include "RpgManifest.h"
 #include "RpgLook.h"
 #include "RpgBoard.h"
+#include "RpgCameraState.h"
 #include "RpgMotion.h"
 #include "RpgRecordStream.h"
 #include "RpgSession.h"
@@ -316,7 +317,7 @@ void URpgPlay::TryReady()
         ApplyCachedWord(Member.Key);
     }
     Board->SetFocus(Read(State->Options.member));
-    Board->SetActing(TurnMember);
+    SetActingFromTurn();
     Board->MoveMarkerTo(TurnMember);
     bJoining = false;
     bReady = true;
@@ -363,7 +364,7 @@ void URpgPlay::AcceptBeat(const FString& Beat, const FString& Fields, const FStr
         case FMotionStep::Kind::Turn:
             UE_LOG(LogRpgPlay, Display, TEXT("MOTION turn %s"), *Step.member);
             TurnMember = Step.member;
-            Board->SetActing(TurnMember);
+            SetActingFromTurn();
             if (bReady) PublishStatus();
             break;
         }
@@ -516,6 +517,8 @@ bool URpgPlay::CanAct(const TCHAR* Input) const
 void URpgPlay::ClickCell(const FIntPoint& Cell)
 {
     if (!CanAct(TEXT("click"))) return;
+    if (ArmedVerb == kAttack) return;
+    CancelSelection();
     const FIntPoint* Here = Board->CellOf(Read(State->Options.member));
     if (!Here || *Here == Cell)
     {
@@ -533,6 +536,8 @@ void URpgPlay::ClickCell(const FIntPoint& Cell)
 void URpgPlay::ClickFigure(const FString& Member)
 {
     if (!CanAct(TEXT("click"))) return;
+    if (ArmedVerb == kMove) return;
+    CancelSelection();
     FAct Request;
     Request.Verb = kAttack;
     Request.Member = Member;
@@ -540,9 +545,50 @@ void URpgPlay::ClickFigure(const FString& Member)
     Act(MoveTemp(Request));
 }
 
+void URpgPlay::SetLevel(int32 Level) { if (IsValid(Board)) Board->SetCameraLevel(Level); }
+void URpgPlay::StepLevel(int32 Direction) { if (IsValid(Board)) Board->StepCameraLevel(Direction); }
+void URpgPlay::Pan(float Dx, float Dy) { if (IsValid(Board)) Board->PanCamera(Dx, Dy); }
+void URpgPlay::ToggleFollow() { if (IsValid(Board)) Board->ToggleCameraFollow(); }
+
+void URpgPlay::Rotate(float Degrees)
+{
+    if (!IsValid(Board) || Degrees == 0.f) return;
+    Board->OrbitCamera(Degrees, 0.f);
+    UE_LOG(LogRpgPlay, Display, TEXT("CAM rotate yaw=%.2f"), Board->CameraState().Yaw);
+}
+
+void URpgPlay::Orbit(float Yaw, float Pitch)
+{
+    if (!IsValid(Board) || (Yaw == 0.f && Pitch == 0.f)) return;
+    Board->OrbitCamera(Yaw, Pitch);
+    const auto& Camera = Board->CameraState();
+    UE_LOG(LogRpgPlay, Display, TEXT("CAM orbit yaw=%.2f pitch=%.2f"), Camera.Yaw, Camera.CurrentPitch);
+}
+
+void URpgPlay::SetActingFromTurn()
+{
+    FString Member;
+    WhoseTurn(Member);
+    Board->SetActing(Member);
+}
+
+void URpgPlay::CancelSelection() { ArmedVerb = 0; }
+void URpgPlay::CancelOrLeave() { if (ArmedVerb) CancelSelection(); else Leave(); }
+
+void URpgPlay::PressVerb(int32 Verb)
+{
+    if (!CanAct(TEXT("verb"))) return;
+    if (Verb == kEndTurn) EndTurn();
+    else if (Verb == kAttack || Verb == kMove)
+    {
+        ArmedVerb = Verb;
+        if (Verb == kAttack) UE_LOG(LogRpgPlay, Display, TEXT("ARM attack"));
+    }
+}
+
 void URpgPlay::EndTurn()
 {
-    if (!CanAct(TEXT("key"))) return;
+    if (!CanAct(TEXT("end-turn"))) return;
     FAct Request;
     Request.Verb = kEndTurn;
     Act(MoveTemp(Request));
@@ -607,7 +653,7 @@ void URpgPlay::Act(FAct Request)
 
 void URpgPlay::Leave()
 {
-    if (!CanAct(TEXT("key"))) return;
+    if (!CanAct(TEXT("end-turn"))) return;
     bLeaving = true;
     const auto Active = State;
     const TWeakObjectPtr<URpgPlay> Weak(this);

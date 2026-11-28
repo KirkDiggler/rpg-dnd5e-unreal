@@ -10,7 +10,7 @@ usage() { echo 'usage: scripts/play.sh <tomb|range|walk|castle> [--play]' >&2; e
 [ "$#" -le 2 ] && { [ -z "$MODE" ] || [ "$MODE" = --play ]; } || usage
 
 case "$SCENARIO" in
-  tomb)   MEMBER_KEY=fighter; EXIT_AT=12; ACTS='rpg.play.click 2 1 @3,rpg.play.key E @6' ;;
+  tomb)   MEMBER_KEY=fighter; EXIT_AT=12; ACTS='rpg.play.click 2 1 @3,rpg.play.verb end-turn @6' ;;
   range)  MEMBER_KEY=archer;  EXIT_AT=6;  ACTS='rpg.play.click 4 1 @3' ;;
   walk)   MEMBER_KEY=walker;  EXIT_AT=10; ACTS='rpg.play.click 3 1 @3,rpg.play.where ue-walker @8' ;;
   castle) MEMBER_KEY=castle_member; EXIT_AT=6; ACTS='' ;;
