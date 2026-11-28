@@ -41,6 +41,7 @@ struct Declaration
     int slot = 0;
     bool available = false;
     std::string why;      // the engine's words when it is not
+    std::string verb_name; // generated enum name, for diagnostic display
 };
 
 /// What Afford said: which kind of time the member is in, and what it may do.

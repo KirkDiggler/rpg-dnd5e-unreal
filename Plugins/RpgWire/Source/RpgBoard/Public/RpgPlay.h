@@ -77,7 +77,7 @@ private:
     FString TurnMember;
     FString LastWords;
     TArray<FString> Record;
-    bool bRunEnded = false;
+    FString WaitReason;
     void AddRecord(const FString& Line);
     FRpgPanelModel BuildPanel() const;
 #if WITH_DEV_AUTOMATION_TESTS

@@ -219,6 +219,7 @@ bool Session::Afford(const std::string& session, const std::string& member, Affo
     {
         Declaration entry;
         entry.verb = static_cast<int>(declaration.verb());
+        entry.verb_name = v1::Verb_Name(declaration.verb());
         entry.slot = static_cast<int>(declaration.slot());
         entry.available = declaration.available();
         entry.id = declaration.id();
@@ -297,7 +298,8 @@ bool Session::Wait(const std::string& session, const std::string& member, std::s
     v1::WaitResponse response;
     auto context = Context();
     const auto status = stub->Wait(context.get(), request, &response);
-    return status.ok() || Refused(status, "Wait", error);
+    if (!status.ok() && error) *error = status.error_message();
+    return status.ok();
 }
 
 bool Session::EndTurn(const std::string& session, const std::string& member, const std::string& declaration_id,

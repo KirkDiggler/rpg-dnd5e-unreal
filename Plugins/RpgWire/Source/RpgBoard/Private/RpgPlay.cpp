@@ -339,7 +339,6 @@ void URpgPlay::AcceptBeat(const FString& Beat, const FString& Fields, const FStr
 {
     if (bLeaving || (!bJoining && !bReady) || !IsValid(Board)) return;
     UE_LOG(LogRpgPlay, Display, TEXT("BEAT %s act=%s"), *Beat, *CausedBy);
-    if (Beat == TEXT("ended")) bRunEnded = true;
     FString Line = Beat;
     TSharedPtr<FJsonObject> Payload;
     if (FJsonSerializer::Deserialize(TJsonReaderFactory<>::Create(Fields), Payload) && Payload)
@@ -562,7 +561,6 @@ void URpgPlay::ClickCell(const FIntPoint& Cell)
 void URpgPlay::ClickFigure(const FString& Member)
 {
     if (!CanAct(TEXT("click"))) return;
-    if (ArmedVerb == kMove) return;
     CancelSelection();
     FAct Request;
     Request.Verb = kAttack;
@@ -608,7 +606,7 @@ void URpgPlay::PressVerb(int32 Verb)
     if (!Panel.Verbs.ContainsByPredicate([Verb](const auto& Row) { return Row.Verb == Verb && Row.bEnabled; })) return;
     if (Verb == kEndTurn) EndTurn();
     else if (Verb == WaitVerb) Wait();
-    else if (Verb == kAttack || Verb == kMove)
+    else if (Verb == kAttack)
     {
         ArmedVerb = Verb;
         if (Verb == kAttack) UE_LOG(LogRpgPlay, Display, TEXT("ARM attack"));
@@ -673,10 +671,11 @@ void URpgPlay::Act(FAct Request)
             Ok = Session.EndTurn(Options.session, Options.member, Declaration, &Next, &Wrapped, &Error);
         }
         if (!Ok) Words = Error;
+        const bool bWait = Request.Verb == WaitVerb;
         rpgwire::Afforded Offered;
         std::string AffordError;
         const bool Refreshed = Session.Afford(Options.session, Options.member, &Offered, &AffordError);
-        AsyncTask(ENamedThreads::GameThread, [Weak, Verb, Ok, Refreshed, Offered = MoveTemp(Offered),
+        AsyncTask(ENamedThreads::GameThread, [Weak, Verb, Ok, bWait, Refreshed, Offered = MoveTemp(Offered),
             Last = Read(Words), RefreshWhy = Read(AffordError)]
         {
             URpgPlay* Play = Weak.Get();
@@ -686,6 +685,7 @@ void URpgPlay::Act(FAct Request)
                 UE_LOG(LogRpgPlay, Display, TEXT("REFUSED %s %s"), Verb, *Last);
                 Play->AddRecord(Last);
             }
+            if (bWait) Play->WaitReason = Ok ? FString() : Last;
             if (Refreshed)
             {
                 Play->State->Afforded_ = Offered;
@@ -802,7 +802,7 @@ bool FRpgShadowLayoutTest::RunTest(const FString& Parameters)
 namespace
 {
     FRpgPanelModel MakePanel(const rpgwire::Afforded& Offer, const FString& Acting, const FString& Me,
-        const TMap<FString, int32>& Standing, const TArray<FString>& Record, bool bEnded)
+        const TMap<FString, int32>& Standing, const TArray<FString>& Record, const FString& WaitReason = {})
     {
         FRpgPanelModel Model{Acting, Acting == Me, Offer.clock, {}, Standing, Record};
         FRpgVerbButton End{kEndTurn, TEXT("End Turn"), false, {}};
@@ -813,12 +813,15 @@ namespace
             switch (Row.verb)
             {
             case kAttack: Model.Verbs.Add({kAttack, TEXT("Attack"), Row.available, Why}); break;
-            case kMove: Model.Verbs.Add({kMove, TEXT("Move"), Row.available, Why}); break;
             case kEndTurn: End = {kEndTurn, TEXT("End Turn"), Row.available, Why}; break;
-            default: break;
+            default:
+#if !UE_BUILD_SHIPPING
+                Model.Record.Add(TEXT("Afford ") + Read(Row.verb_name) + TEXT(": ") + (Row.available ? TEXT("available") : TEXT("withheld: ") + Why));
+#endif
+                break;
             }
         }
-        if (Offer.clock == 1) Model.Verbs.Add({URpgPlay::WaitVerb, TEXT("Wait"), Standing.FindRef(Me) == 1 && !bEnded, {}});
+        if (Offer.clock == 1) Model.Verbs.Add({URpgPlay::WaitVerb, TEXT("Wait"), true, WaitReason});
         else Model.Verbs.Add(MoveTemp(End));
         return Model;
     }
@@ -835,7 +838,7 @@ void URpgPlay::AddRecord(const FString& Line)
 FRpgPanelModel URpgPlay::BuildPanel() const
 {
     if (!State) return {};
-    return MakePanel(State->Afforded_, TurnMember, Read(State->Options.member), State->Standing, Record, bRunEnded);
+    return MakePanel(State->Afforded_, TurnMember, Read(State->Options.member), State->Standing, Record, WaitReason);
 }
 
 #if WITH_DEV_AUTOMATION_TESTS
@@ -847,10 +850,10 @@ RPG_PANEL_TEST(FRpgPanelEndTest, "EndTurnOfferedOnlyWhenAfforded")
 bool FRpgPanelEndTest::RunTest(const FString& Parameters)
 {
     rpgwire::Afforded Offer{2, {{"a", 1, 0, true, {}}, {"e", 3, 0, true, {}}}};
-    auto Panel = MakePanel(Offer, TEXT("alice"), TEXT("alice"), {}, {}, false);
+    auto Panel = MakePanel(Offer, TEXT("alice"), TEXT("alice"), {}, {});
     TestTrue(TEXT("offered End Turn enabled"), Panel.Verbs.Num() == 2 && Panel.Verbs.Last().bEnabled);
     Offer.declarations.back() = {{}, 3, 0, false, "engine says no"};
-    Panel = MakePanel(Offer, TEXT("alice"), TEXT("alice"), {}, {}, false);
+    Panel = MakePanel(Offer, TEXT("alice"), TEXT("alice"), {}, {});
     TestTrue(TEXT("withheld End Turn preserves why"), Panel.Verbs.Num() == 2 && !Panel.Verbs.Last().bEnabled && Panel.Verbs.Last().Reason == TEXT("engine says no"));
     return !HasAnyErrors();
 }
@@ -858,7 +861,7 @@ bool FRpgPanelEndTest::RunTest(const FString& Parameters)
 RPG_PANEL_TEST(FRpgPanelWhyTest, "WithheldVerbIsGreyedWithTheEnginesWhy")
 bool FRpgPanelWhyTest::RunTest(const FString& Parameters)
 {
-    const auto Panel = MakePanel({1, {{{}, 1, 0, false, "no target"}}}, TEXT("alice"), TEXT("alice"), {}, {}, false);
+    const auto Panel = MakePanel({1, {{{}, 1, 0, false, "no target"}}}, TEXT("alice"), TEXT("alice"), {}, {});
     TestTrue(TEXT("withheld attack shows engine words"), Panel.Verbs.Num() == 2 && !Panel.Verbs[0].bEnabled && Panel.Verbs[0].Reason == TEXT("no target"));
     return !HasAnyErrors();
 }
@@ -866,7 +869,7 @@ bool FRpgPanelWhyTest::RunTest(const FString& Parameters)
 RPG_PANEL_TEST(FRpgPanelOmittedTest, "OmittedVerbIsNotAButton")
 bool FRpgPanelOmittedTest::RunTest(const FString& Parameters)
 {
-    const auto Panel = MakePanel({1, {{"a", 1, 0, true, {}}}}, TEXT("alice"), TEXT("alice"), {}, {}, false);
+    const auto Panel = MakePanel({1, {{"a", 1, 0, true, {}}}}, TEXT("alice"), TEXT("alice"), {}, {});
     TestTrue(TEXT("only attack and commit slot"), Panel.Verbs.Num() == 2 && Panel.Verbs[0].Label == TEXT("Attack") && Panel.Verbs[1].Label == TEXT("Wait"));
     return !HasAnyErrors();
 }
@@ -875,15 +878,13 @@ RPG_PANEL_TEST(FRpgPanelCommitTest, "CommitSlotIsWaitOnTheWorldClockAndEndTurnOn
 bool FRpgPanelCommitTest::RunTest(const FString& Parameters)
 {
     const FString Me = TEXT("alice");
-    auto Panel = MakePanel({1, {}}, Me, Me, {{Me, 1}}, {}, false);
-    TestTrue(TEXT("world clock offers Wait to an up member"), Panel.Verbs.Num() == 1 && Panel.Verbs[0].Label == TEXT("Wait") && Panel.Verbs[0].bEnabled);
-    Panel = MakePanel({1, {}}, Me, Me, {{Me, 2}}, {}, false);
-    TestTrue(TEXT("downed cannot wait"), Panel.Verbs.Num() == 1 && !Panel.Verbs[0].bEnabled);
-    Panel = MakePanel({1, {}}, Me, Me, {{Me, 1}}, {}, true);
-    TestTrue(TEXT("ended run cannot wait"), Panel.Verbs.Num() == 1 && !Panel.Verbs[0].bEnabled);
-    Panel = MakePanel({2, {{"e", 3, 0, true, {}}}}, Me, Me, {}, {}, false);
+    auto Panel = MakePanel({1, {}}, Me, Me, {}, {});
+    TestTrue(TEXT("world clock offers Wait without standing"), Panel.Verbs.Num() == 1 && Panel.Verbs[0].Label == TEXT("Wait") && Panel.Verbs[0].bEnabled);
+    Panel = MakePanel({1, {}}, Me, Me, {{Me, 2}}, {});
+    TestTrue(TEXT("engine owns the downed refusal"), Panel.Verbs.Num() == 1 && Panel.Verbs[0].bEnabled);
+    Panel = MakePanel({2, {{"e", 3, 0, true, {}}}}, Me, Me, {}, {});
     TestTrue(TEXT("turn clock offers End Turn"), Panel.Verbs.Num() == 1 && Panel.Verbs[0].Label == TEXT("End Turn") && Panel.Verbs[0].bEnabled);
-    Panel = MakePanel({2, {}}, TEXT("pedlar"), Me, {}, {}, false);
+    Panel = MakePanel({2, {}}, TEXT("pedlar"), Me, {}, {});
     TestTrue(TEXT("other turn retains the disabled slot"), Panel.Verbs.Num() == 1 && !Panel.Verbs[0].bEnabled && Panel.Verbs[0].Reason == TEXT("not your turn — pedlar acts"));
     return !HasAnyErrors();
 }
@@ -918,6 +919,21 @@ bool FRpgPanelStandingTest::RunTest(const FString& Parameters)
     TestEqual(TEXT("Alice up"), Model.Standing.FindRef(TEXT("alice")), 1);
     TestEqual(TEXT("pedlar downed"), Model.Standing.FindRef(TEXT("pedlar")), 2);
     return !HasAnyErrors();
+}
+RPG_PANEL_TEST(FRpgPanelWaitRefusedTest, "RefusedWaitShowsTheEnginesWords")
+bool FRpgPanelWaitRefusedTest::RunTest(const FString& Parameters)
+{
+    const auto Panel = MakePanel({1, {}}, {}, TEXT("alice"), {}, {}, TEXT("member is in a fight"));
+    return TestTrue(TEXT("Wait remains available with the exact refusal"), Panel.Verbs.Num() == 1 &&
+        Panel.Verbs[0].bEnabled && Panel.Verbs[0].Reason == TEXT("member is in a fight"));
+}
+
+RPG_PANEL_TEST(FRpgPanelUnimplementedTest, "RowsWithoutAnInteractionAreNotButtons")
+bool FRpgPanelUnimplementedTest::RunTest(const FString& Parameters)
+{
+    const auto Panel = MakePanel({1, {{"dodge", 4, 0, true, {}, "VERB_ACTIVATE"}, {"move", 2, 0, true, {}, "VERB_MOVE"}}}, {}, TEXT("alice"), {}, {});
+    return TestTrue(TEXT("unsupported rows are diagnostic only"), Panel.Verbs.Num() == 1 &&
+        Panel.Record.Contains(TEXT("Afford VERB_ACTIVATE: available")) && Panel.Record.Contains(TEXT("Afford VERB_MOVE: available")));
 }
 #undef RPG_PANEL_TEST
 #endif

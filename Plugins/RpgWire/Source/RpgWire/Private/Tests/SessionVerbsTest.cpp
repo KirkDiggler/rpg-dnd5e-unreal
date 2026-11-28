@@ -463,7 +463,7 @@ bool FSessionWaitFightTest::RunTest(const FString& Parameters)
     Afforded afforded;
     if (!TestTrue(TEXT("the engine affords a turn clock"), session.Afford(run, member, &afforded, &error) && afforded.clock == 2)) return false;
     TestFalse(TEXT("engine refuses Wait in a fight"), session.Wait(run, member, &error));
-    TestTrue(TEXT("Wait carries the engine's refusal words"), error.starts_with("Wait: ") && error.size() > 6);
+    TestTrue(TEXT("Wait carries the engine's refusal words"), error == "wait: member is in a fight");
     AddInfo(FString(UTF8_TO_TCHAR(error.c_str())));
     return !HasAnyErrors();
 }
