@@ -791,7 +791,10 @@ bool FRpgShadowLayoutTest::RunTest(const FString& Parameters)
     Play->State->bRefreshing = true;
     const FString Member = TEXT("shadow-test");
     Board->PlaceFigure(Member, ERpgSide::Npc, FIntPoint(1, 1));
+    Play->AcceptBeat(TEXT("joined_at"), TEXT("{\"cell\":{\"x\":1,\"y\":1},\"member\":\"shadow-test\"}"), TEXT("fixture"));
     Board->ShadowFigure(Member);
+    const FIntPoint* Cell = Board->CellOf(Member);
+    TestTrue(TEXT("shadow has a recorded cell at (1,1)"), Cell && *Cell == FIntPoint(1, 1));
     Play->AcceptBeat(TEXT("cells_revealed"), TEXT("{\"scenery\":[{\"x\":1,\"y\":1}]}"), TEXT("fixture"));
     TestTrue(TEXT("layout is not a current sighting"), Board->HasShadow(Member));
     World->DestroyWorld(false);
