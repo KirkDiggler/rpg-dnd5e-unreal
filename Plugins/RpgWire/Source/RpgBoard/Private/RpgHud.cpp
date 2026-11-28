@@ -4,8 +4,11 @@
 #include "Engine/Canvas.h"
 #include "Engine/Engine.h"
 #include "Engine/GameViewportClient.h"
+#include "Framework/Application/SlateApplication.h"
 #include "HAL/IConsoleManager.h"
+#include "RpgLook.h"
 #include "RpgPlay.h"
+#include "Styling/CoreStyle.h"
 #include "Widgets/Input/SButton.h"
 #include "Widgets/Layout/SBorder.h"
 #include "Widgets/SBoxPanel.h"
@@ -54,22 +57,28 @@ void ARpgHud::SetPanel(const FRpgPanelModel& Model)
             [ SNew(SBorder).BorderImage(&PanelBrush).Padding(10.f)[ SAssignNew(Rows, SVerticalBox) ] ];
         GEngine->GameViewport->AddViewportWidgetContent(Root.ToSharedRef(), 10);
     }
+    // Read the application scale at rebuild; even a 1280x720 preview needs a
+    // larger panel than the default Slate text and hit targets.
+    const float Scale = FMath::Max(RpgLook::kHudMinScale, FSlateApplication::Get().GetApplicationScale());
+    FSlateFontInfo Font = FCoreStyle::Get().GetWidgetStyle<FTextBlockStyle>("NormalText").Font;
+    Font.Size *= Scale;
+    UE_LOG(LogRpgPlay, Display, TEXT("PANEL scale=%.2f"), Scale);
     Rows->ClearChildren();
     Buttons.Reset();
-    Rows->AddSlot().AutoHeight()[ SNew(STextBlock).Text(FText::FromString(Status)) ];
+    Rows->AddSlot().AutoHeight()[ SNew(STextBlock).Font(Font).Text(FText::FromString(Status)) ];
     for (const auto& Verb : Model.Verbs)
     {
         TSharedPtr<SButton> Button;
         Rows->AddSlot().AutoHeight().Padding(0.f, 2.f)
         [
             SAssignNew(Button, SButton).ButtonStyle(&VerbStyle()).IsEnabled(Verb.bEnabled).IsFocusable(false)
-            .ToolTipText(FText::FromString(Verb.Reason)).ContentPadding(FMargin(10.f, 4.f))
+            .ToolTipText(FText::FromString(Verb.Reason)).ContentPadding(FMargin(RpgLook::kHudButtonPaddingX * Scale, RpgLook::kHudButtonPaddingY * Scale))
             .OnClicked_Lambda([Weak = Play, Id = Verb.Verb]
             {
                 if (auto* Target = Weak.Get()) Target->PressVerb(Id);
                 return FReply::Handled();
             })
-            [SNew(STextBlock).Text(FText::FromString(Verb.Label)).ColorAndOpacity(FLinearColor::White)]
+            [SNew(STextBlock).Font(Font).Text(FText::FromString(Verb.Label)).ColorAndOpacity(FLinearColor::White)]
         ];
         Buttons.Emplace(Verb.Label, Button);
     }
@@ -77,10 +86,10 @@ void ARpgHud::SetPanel(const FRpgPanelModel& Model)
     Model.Standing.GetKeys(Members);
     Members.Sort();
     for (const FString& Member : Members)
-        Rows->AddSlot().AutoHeight()[SNew(STextBlock).Text(FText::FromString(Member + (Model.Standing.FindRef(Member) == 2 ? TEXT(": downed") : TEXT(": up"))))];
+        Rows->AddSlot().AutoHeight()[SNew(STextBlock).Font(Font).Text(FText::FromString(Member + (Model.Standing.FindRef(Member) == 2 ? TEXT(": downed") : TEXT(": up"))))];
     bRecordVisible = ShowRecord();
     if (bRecordVisible)
-        for (const FString& Beat : Model.Record) Rows->AddSlot().AutoHeight()[SNew(STextBlock).Text(FText::FromString(Beat))];
+        for (const FString& Beat : Model.Record) Rows->AddSlot().AutoHeight()[SNew(STextBlock).Font(Font).Text(FText::FromString(Beat))];
     bNeedsRects = true;
 }
 
