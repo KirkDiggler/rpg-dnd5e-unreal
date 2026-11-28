@@ -693,7 +693,9 @@ void ARpgBoard::ShadowFigure(const FString& Member)
     if (Base)
     {
         auto* Material = UMaterialInstanceDynamic::Create(Base, Figure);
-        Material->SetVectorParameterValue(TEXT("Color"), RpgLook::kRpgShadowColour);
+        // The diagnostic material expects linear input; the shadow swatch is a display colour.
+        const auto Swatch = RpgLook::kRpgShadowColour;
+        Material->SetVectorParameterValue(TEXT("Color"), FLinearColor::FromSRGBColor(Swatch.ToFColor(false)));
         Material->SetScalarParameterValue(TEXT("Opacity"), RpgLook::kRpgShadowColour.A);
         TInlineComponentArray<UMeshComponent*> Meshes(Figure);
         for (UMeshComponent* Mesh : Meshes)
