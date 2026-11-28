@@ -1,4 +1,6 @@
 #include "RpgBoard.h"
+
+#include "RpgCameraState.h"
 #include "RpgLook.h"
 #include "RpgManifest.h"
 
@@ -235,6 +237,7 @@ FString StatusLine(const FString& WhoseTurn, bool TurnClock, const FString& Last
 ARpgBoard::ARpgBoard()
 {
     PrimaryActorTick.bCanEverTick = true;
+    Rig = MakeShared<FRpgCameraState>();
     Floor = CreateDefaultSubobject<UProceduralMeshComponent>(TEXT("KnownCells"));
     SetRootComponent(Floor);
     Floor->SetCollisionEnabled(ECollisionEnabled::QueryOnly);
@@ -285,7 +288,7 @@ void ARpgBoard::BuildFloor(const TArray<FIntPoint>& InCells, const FIntPoint& In
 void ARpgBoard::RefitCamera()
 {
     FBox Revealed = FloorBounds;
-    if (!Revealed.IsValid) return;
+    if (!Revealed.IsValid || (ViewCamera && (HasFigure(FocusMember) || bHasAim))) return;
     const FVector Middle = Revealed.GetCenter();
     const double Width = FMath::Max(Revealed.GetSize().X, 400.0);
     const double Depth = FMath::Max(Revealed.GetSize().Y, 400.0);
@@ -594,6 +597,7 @@ void ARpgBoard::Tick(float DeltaSeconds)
         Waiting.RemoveAt(Index);
     }
     UpdateMarker();
+    TickCamera(DeltaSeconds);
 }
 
 const FIntPoint* ARpgBoard::CellOf(const FString& Member) const { return Cells.Find(Member); }

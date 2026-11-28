@@ -315,6 +315,8 @@ void URpgPlay::TryReady()
         Board->PlaceFigure(Member.Key, Member.Value, *Board->CellOf(Member.Key), FindIdentity(State->Identities, Member.Key));
         ApplyCachedWord(Member.Key);
     }
+    Board->SetFocus(Read(State->Options.member));
+    Board->SetActing(TurnMember);
     Board->MoveMarkerTo(TurnMember);
     bJoining = false;
     bReady = true;
@@ -361,6 +363,7 @@ void URpgPlay::AcceptBeat(const FString& Beat, const FString& Fields, const FStr
         case FMotionStep::Kind::Turn:
             UE_LOG(LogRpgPlay, Display, TEXT("MOTION turn %s"), *Step.member);
             TurnMember = Step.member;
+            Board->SetActing(TurnMember);
             if (bReady) PublishStatus();
             break;
         }
