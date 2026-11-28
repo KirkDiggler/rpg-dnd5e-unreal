@@ -41,6 +41,7 @@ struct Declaration
     int slot = 0;
     bool available = false;
     std::string why;      // the engine's words when it is not
+    std::string verb_name; // generated enum name, for diagnostic display
 };
 
 /// What Afford said: which kind of time the member is in, and what it may do.
@@ -114,6 +115,7 @@ struct Sighting
     std::string stance;  // the engine's word, or empty: no word, never neutral
     Cell cell;           // rpgwire::Cell — using Cell = std::pair<int, int>, RpgSession.h:34
     int standing = 0;    // dnd5e.api.session.v1alpha1.Standing: 1 up, 2 downed
+    bool has_position = false; // live or remembered placement; false for known-of
 };
 
 class RPGWIRE_API Session
@@ -166,6 +168,8 @@ public:
 
     // Ends the member's turn; `next` is who acts after it. A driven turn in
     // between runs inside the call, and reaches the client through the record.
+    bool Wait(const std::string& session, const std::string& member, std::string* error);
+
     bool EndTurn(const std::string& session, const std::string& member, const std::string& declaration_id,
                  std::string* next, bool* round_wrapped, std::string* error);
 

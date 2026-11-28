@@ -450,4 +450,22 @@ bool FSessionViewTest::RunTest(const FString& Parameters)
     return !HasAnyErrors();
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FSessionWaitFightTest, "RpgWire.Session.WaitIsRefusedInAFight",
+    EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FSessionWaitFightTest::RunTest(const FString& Parameters)
+{
+    Fixture fixture;
+    if (!fixture.Load(*this)) return false;
+    Session session = fixture.SignIn(fixture.Need(*this, "archer_host"));
+    const auto run = fixture.Need(*this, "range");
+    const auto member = fixture.Need(*this, "archer");
+    std::string error;
+    Afforded afforded;
+    if (!TestTrue(TEXT("the engine affords a turn clock"), session.Afford(run, member, &afforded, &error) && afforded.clock == 2)) return false;
+    TestFalse(TEXT("engine refuses Wait in a fight"), session.Wait(run, member, &error));
+    TestTrue(TEXT("Wait carries the engine's refusal words"), error == "wait: member is in a fight");
+    AddInfo(FString(UTF8_TO_TCHAR(error.c_str())));
+    return !HasAnyErrors();
+}
+
 #endif // WITH_DEV_AUTOMATION_TESTS

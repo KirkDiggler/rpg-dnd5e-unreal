@@ -219,6 +219,7 @@ bool Session::Afford(const std::string& session, const std::string& member, Affo
     {
         Declaration entry;
         entry.verb = static_cast<int>(declaration.verb());
+        entry.verb_name = v1::Verb_Name(declaration.verb());
         entry.slot = static_cast<int>(declaration.slot());
         entry.available = declaration.available();
         entry.id = declaration.id();
@@ -286,6 +287,19 @@ bool Session::Attack(const std::string& session, const std::string& attacker, co
     out->critical = response.critical();
     out->damage = response.damage();
     return true;
+}
+
+bool Session::Wait(const std::string& session, const std::string& member, std::string* error)
+{
+    auto stub = v1::SessionService::NewStub(channel_);
+    v1::WaitRequest request;
+    request.set_session(session);
+    request.set_member(member);
+    v1::WaitResponse response;
+    auto context = Context();
+    const auto status = stub->Wait(context.get(), request, &response);
+    if (!status.ok() && error) *error = status.error_message();
+    return status.ok();
 }
 
 bool Session::EndTurn(const std::string& session, const std::string& member, const std::string& declaration_id,

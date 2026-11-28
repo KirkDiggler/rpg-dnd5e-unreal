@@ -59,11 +59,16 @@ bool FRpgReadSightingTest::RunTest(const FString& Parameters)
     TestTrue(TEXT("kind"), out.kind == rpgwire::Member::Kind::Monster);
     TestTrue(TEXT("stance"), out.stance == "allied");
     TestTrue(TEXT("cell"), out.cell == rpgwire::Cell(-3, 7));
+    TestTrue(TEXT("present cell"), out.has_position);
     TestEqual(TEXT("standing"), out.standing, 2);
     v1::Sighting empty;
     rpgwire::Sighting emptyOut;
     rpgwire::ReadSighting(empty, emptyOut);
     TestTrue(TEXT("empty stance"), emptyOut.stance.empty());
+    TestFalse(TEXT("known-of has no position"), emptyOut.has_position);
+    empty.mutable_seen()->mutable_position();
+    rpgwire::ReadSighting(empty, emptyOut);
+    TestTrue(TEXT("origin is a present position"), emptyOut.has_position && emptyOut.cell == rpgwire::Cell(0, 0));
     TestEqual(TEXT("unknown standing"), emptyOut.standing, 0);
     return !HasAnyErrors();
 }

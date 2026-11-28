@@ -3,6 +3,12 @@
 #include "GameFramework/HUD.h"
 #include "RpgHud.generated.h"
 
+class SWidget;
+class SVerticalBox;
+class SButton;
+class URpgPlay;
+struct FRpgPanelModel;
+
 UCLASS()
 class RPGBOARD_API ARpgHud final : public AHUD
 {
@@ -10,8 +16,19 @@ class RPGBOARD_API ARpgHud final : public AHUD
 
 public:
     void SetStatus(const FString& Line);
+    void SetPlay(URpgPlay* InPlay);
+    void SetPanel(const FRpgPanelModel& Model);
+    void LogPanelRects() const;
     void DrawHUD() override;
+    void EndPlay(const EEndPlayReason::Type Reason) override;
 
 private:
     FString Status;
+    TWeakObjectPtr<URpgPlay> Play;
+    TSharedPtr<SWidget> Root;
+    TSharedPtr<SVerticalBox> Rows;
+    TSharedPtr<FRpgPanelModel> Panel;
+    TArray<TPair<FString, TSharedPtr<SButton>>> Buttons;
+    bool bRecordVisible = false;
+    bool bNeedsRects = false;
 };

@@ -7,7 +7,7 @@
 
 void FRpgDnd5eUnrealModule::StartupModule()
 {
-    for (const TCHAR* Verb : {TEXT("click"), TEXT("key"), TEXT("where"), TEXT("status"), TEXT("exit"), TEXT("shot")})
+    for (const TCHAR* Verb : {TEXT("click"), TEXT("key"), TEXT("verb"), TEXT("where"), TEXT("status"), TEXT("exit"), TEXT("shot")})
     {
         const FString Name = FString(TEXT("rpg.play.")) + Verb;
         Commands.Add(IConsoleManager::Get().RegisterConsoleCommand(*Name, TEXT("Inject play input or ask the board for evidence"),
@@ -16,6 +16,8 @@ void FRpgDnd5eUnrealModule::StartupModule()
                 Queue(Command, Args);
             })));
     }
+    Commands.Add(IConsoleManager::Get().RegisterConsoleCommand(TEXT("rpg.cam.level"), TEXT("Set camera level A–D"),
+        FConsoleCommandWithArgsDelegate::CreateLambda([this](const TArray<FString>& Args) { Queue(TEXT("level"), Args); })));
     UE_LOG(LogRpgPlay, Display, TEXT("RpgDnd5eUnreal module loaded"));
 }
 

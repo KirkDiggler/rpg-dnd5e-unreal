@@ -21,10 +21,33 @@ from Unreal as a real player on the real stack, a click on the floor
 walks, a click on a figure swings, the world answers, and every figure
 moves only as the record says.
 
-The game mode launches into an existing session and shows the board and
-figures as engine shapes. Click a known floor cell to walk or a figure to
-swing; E ends the turn and Escape leaves. Content by reference, continuous
-integration that builds the engine, and other platforms are not here yet.
+The game mode joins an existing session. It uses native figures when their
+references resolve in the mounted store, and stand-in shapes otherwise.
+Lost figures remain as translucent shadows until the engine reports that
+they are seen again or confirms their last position is no longer known.
+
+| Input | Action |
+| --- | --- |
+| Left click | Walk to a known cell or swing at a seen figure |
+| Right drag / WASD | Pan |
+| Middle drag | Orbit and tilt (−80° to −20°) |
+| Hold Q / E | Rotate left / right without changing tilt |
+| Wheel | Step between the four camera levels |
+| F | Toggle following the player figure |
+| Esc | Cancel a selection, or leave when none is armed |
+
+| Level | Distance | Pitch | Horizontal FOV |
+| --- | ---: | ---: | ---: |
+| A | 760 cm | −35° | 50° |
+| B (default) | 3,300 cm | −60° | 42° |
+| C | 4,500 cm | −65° | 42° |
+| D | 7,500 cm | −72° | 42° |
+
+The panel shows the clock, who acts in a fight, figure standing, and the
+available controls. **Attack** arms a figure selection; Esc or right click
+cancels it. The commit slot is **Wait** in free roam and **End Turn** in a
+fight. Neither is bound to a key. Developers can show the record with
+`rpg.hud.record 1` (off by default).
 
 ## How the project is put together
 

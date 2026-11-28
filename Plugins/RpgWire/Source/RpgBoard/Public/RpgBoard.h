@@ -7,6 +7,7 @@
 
 class ACameraActor;
 class FRpgManifest;
+class FRpgCameraState;
 namespace rpgwire { struct Member; }
 class UProceduralMeshComponent;
 
@@ -42,6 +43,17 @@ public:
     bool FloorUnder(const FVector& Origin, const FVector& Direction, FIntPoint& Cell) const;
     ACameraActor* Camera() const;
     void Clear();
+    void ShadowFigure(const FString& Member);
+    void ClearShadow(const FString& Member);
+    bool HasShadow(const FString& Member) const;
+    void SetFocus(const FString& Member);
+    void SetActing(const FString& Member);
+    FRpgCameraState& CameraState();
+    void SetCameraLevel(int32 Level);
+    void StepCameraLevel(int32 Direction);
+    void OrbitCamera(float Yaw, float Pitch);
+    void PanCamera(float Dx, float Dy);
+    void ToggleCameraFollow();
 
     void Tick(float DeltaSeconds) override;
 
@@ -63,6 +75,13 @@ private:
     void UpdateMarker();
     void ApplyColour(const FString& Member);
     void RefitCamera();
+    void TickCamera(float DeltaSeconds);
+    void ChangeCameraLevel(int32 Level);
+    TSharedPtr<FRpgCameraState> Rig;
+    FString FocusMember, ActingMember, AimMember;
+    FVector Aim = FVector::ZeroVector, AimFrom = FVector::ZeroVector;
+    float AimElapsed = 0.f;
+    bool bHasAim = false, bFree = false, bManualLevel = false, bActingFocus = false;
     bool HasFigure(const FString& Member) const;
     void RemoveFigure(const FString& Member);
     void SetFigureSide(const FString& Member, ERpgSide Side);
@@ -79,6 +98,8 @@ private:
     TMap<FString, ERpgSide> Sides;
     TMap<FString, FString> Words;
     TMap<FString, bool> Downed;
+    UPROPERTY() TMap<FString, TObjectPtr<AActor>> Shadows;
+    TMap<FString, int32> ShadowStanding;
     FBox FloorBounds = FBox(ForceInit);
     UPROPERTY() TArray<TObjectPtr<AActor>> Walls;
     UPROPERTY() TObjectPtr<AActor> Ground;

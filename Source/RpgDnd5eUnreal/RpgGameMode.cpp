@@ -23,12 +23,15 @@
 
 namespace
 {
-    void TakeShot(UWorld* World, ARpgBoard* Board, const FString& Path)
+    void TakeShot(UWorld* World, ARpgBoard* Board, const FString& Path, bool bShowUI = false)
     {
         if (!World || !IsValid(Board) || FApp::IsNullRHIRequested() || FPaths::IsRelative(Path)) return;
         APlayerController* Controller = World->GetFirstPlayerController();
         TArray<FRpgShotSubject> Subjects;
         Board->ShotSubjects(Subjects);
+        int32 Width = 0, Height = 0, FloorSamples = 0;
+        if (Controller) Controller->GetViewportSize(Width, Height);
+        TArray<FBox2D> Footprints;
         for (const FRpgShotSubject& Subject : Subjects)
         {
             FBox2D ScreenBox(ForceInit);
@@ -47,9 +50,18 @@ namespace
             const int32 Y0 = Projected ? FMath::FloorToInt(ScreenBox.Min.Y) : -1;
             const int32 X1 = Projected ? FMath::CeilToInt(ScreenBox.Max.X) : -1;
             const int32 Y1 = Projected ? FMath::CeilToInt(ScreenBox.Max.Y) : -1;
+            if (Subject.What.StartsWith(TEXT("cell-")))
+            {
+                if (!Projected || FloorSamples == 2 || X0 < 0 || Y0 < 0 || X1 >= Width || Y1 >= Height ||
+                    Footprints.ContainsByPredicate([&](const FBox2D& Box) { return Box.Intersect(ScreenBox); })) continue;
+                ++FloorSamples;
+            }
+            else if (!Subject.Point && Projected) Footprints.Add(ScreenBox);
             UE_LOG(LogRpgPlay, Display, TEXT("PIXEL %s %d %d %d %d %s"), *Subject.What, X0, Y0, X1, Y1, *Subject.Hex);
         }
-        FScreenshotRequest::RequestScreenshot(Path, false, false);
+        if (bShowUI && Controller)
+            if (auto* Hud = Cast<ARpgHud>(Controller->GetHUD())) Hud->LogPanelRects();
+        FScreenshotRequest::RequestScreenshot(Path, bShowUI, false);
         UE_LOG(LogRpgPlay, Display, TEXT("SHOT %s"), *Path);
     }
     FRpgDnd5eUnrealModule& GameModule()
@@ -109,6 +121,16 @@ void ARpgGameMode::StartPlay()
             GameModule().Ready(Mode);
         },
         [Weak] { if (ARpgGameMode* Mode = Weak.Get()) Mode->Left(); });
+    Play->OnPanel = [Weak](const FRpgPanelModel& Model)
+    {
+        auto* Mode = Weak.Get();
+        const auto* PC = Mode ? Mode->GetWorld()->GetFirstPlayerController() : nullptr;
+        if (auto* Hud = PC ? Cast<ARpgHud>(PC->GetHUD()) : nullptr)
+        {
+            Hud->SetPlay(Mode->Play);
+            Hud->SetPanel(Model);
+        }
+    };
     if (!Target.ShotOnJoin.IsEmpty())
     {
         Play->SetOnFirstJoin([Weak, Path = Target.ShotOnJoin]
@@ -166,10 +188,31 @@ void ARpgGameMode::Inject(const FString& Command, const TArray<FString>& Args)
         FIntPoint Cell;
         if (LexTryParseString(Cell.X, *Args[0]) && LexTryParseString(Cell.Y, *Args[1])) Controller->ClickAtCell(Cell);
     }
+    else if (Command == TEXT("click") && Args.Num() == 3 && Args[2] == TEXT("cell"))
+    {
+        FIntPoint Cell;
+        if (LexTryParseString(Cell.X, *Args[0]) && LexTryParseString(Cell.Y, *Args[1])) Play->ClickCell(Cell);
+    }
+    else if (Command == TEXT("click") && Args.Num() == 1 && Board->CellOf(Args[0]))
+    {
+        Play->ClickFigure(Args[0]);
+    }
+    else if (Command == TEXT("level") && Args.Num() == 1 && Args[0].Len() == 1 && Args[0][0] >= 'A' && Args[0][0] <= 'D')
+    {
+        Play->SetLevel(Args[0][0] - 'A');
+    }
     else if (Command == TEXT("key") && Args.Num() == 1 && Controller)
     {
-        if (Args[0] == TEXT("E")) Controller->OnEndTurn();
-        else if (Args[0] == TEXT("Escape")) Controller->OnLeave();
+        if (Args[0] == TEXT("Escape")) Controller->OnLeave();
+        else if (Args[0] == TEXT("Q")) Controller->RotateInput(-1.f, 1.f);
+        else if (Args[0] == TEXT("E")) Controller->RotateInput(1.f, 1.f);
+    }
+    else if (Command == TEXT("verb") && Args.Num() == 1)
+    {
+        if (Args[0] == TEXT("attack")) Play->PressVerb(1);
+        else if (Args[0] == TEXT("end-turn")) Play->PressVerb(3);
+        else if (Args[0] == TEXT("wait")) Play->PressVerb(URpgPlay::WaitVerb);
+        else UE_LOG(LogRpgPlay, Display, TEXT("VERB unsupported %s"), *Args[0]);
     }
     else if (Command == TEXT("exit") && Args.IsEmpty())
     {
@@ -184,8 +227,8 @@ void ARpgGameMode::Inject(const FString& Command, const TArray<FString>& Args)
     {
         Play->ReportStatus();
     }
-    else if (Command == TEXT("shot") && Args.Num() == 1 && !FApp::IsNullRHIRequested() && !FPaths::IsRelative(Args[0]))
+    else if (Command == TEXT("shot") && (Args.Num() == 1 || (Args.Num() == 2 && Args[1] == TEXT("ui"))) && !FApp::IsNullRHIRequested() && !FPaths::IsRelative(Args[0]))
     {
-        TakeShot(GetWorld(), Board, Args[0]);
+        TakeShot(GetWorld(), Board, Args[0], Args.Num() == 2);
     }
 }
