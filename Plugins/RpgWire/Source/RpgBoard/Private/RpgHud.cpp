@@ -10,6 +10,7 @@
 #include "Widgets/Layout/SBorder.h"
 #include "Widgets/SBoxPanel.h"
 #include "Widgets/SOverlay.h"
+#include "Widgets/SWindow.h"
 #include "Widgets/Text/STextBlock.h"
 
 namespace
@@ -85,13 +86,15 @@ void ARpgHud::SetPanel(const FRpgPanelModel& Model)
 
 void ARpgHud::LogPanelRects() const
 {
-    if (!Root) return;
-    const auto& PanelSpace = Root->GetCachedGeometry();
+    if (!Root || !GEngine || !GEngine->GameViewport) return;
+    const auto Window = GEngine->GameViewport->GetWindow();
+    if (!Window) return;
+    const FVector2D Origin = Window->GetPositionInScreen();
     for (const auto& Entry : Buttons)
     {
         const auto& Geometry = Entry.Value->GetCachedGeometry();
-        const FVector2D Position = PanelSpace.AbsoluteToLocal(Geometry.LocalToAbsolute(FVector2D::ZeroVector));
-        const FVector2D End = PanelSpace.AbsoluteToLocal(Geometry.LocalToAbsolute(Geometry.GetLocalSize()));
+        const FVector2D Position = Geometry.LocalToAbsolute(FVector2D::ZeroVector) - Origin;
+        const FVector2D End = Geometry.LocalToAbsolute(Geometry.GetLocalSize()) - Origin;
         if (End.X <= Position.X || End.Y <= Position.Y) continue;
         UE_LOG(LogRpgPlay, Display, TEXT("PANEL %s %d %d %d %d enabled=%d"), *Entry.Key,
             FMath::RoundToInt32(Position.X), FMath::RoundToInt32(Position.Y), FMath::RoundToInt32(End.X), FMath::RoundToInt32(End.Y), int32(Entry.Value->IsEnabled()));

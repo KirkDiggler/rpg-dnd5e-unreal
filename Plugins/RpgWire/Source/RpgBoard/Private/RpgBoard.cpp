@@ -356,13 +356,17 @@ void ARpgBoard::ShotSubjects(TArray<FRpgShotSubject>& Out) const
     };
     auto CellBox = [](const FIntPoint& Cell) { const FVector Point = At(Cell, 2.0); return FBox(Point - FVector(1, 1, 0), Point + FVector(1, 1, 0)); };
     Out.Add({TEXT("start"), CellBox(StartCell), true, RpgLook::HexOf(RpgLook::kFloorStart)});
-    int Added = 0;
-    for (const FIntPoint& Cell : KnownCells)
+    TArray<FIntPoint> SampleCells = KnownCells;
+    const FVector2D Focus = FVector2D(Aim);
+    SampleCells.StableSort([Focus](const FIntPoint& A, const FIntPoint& B)
+    {
+        return FVector2D::DistSquared(Focus, CentreOf(A)) < FVector2D::DistSquared(Focus, CentreOf(B));
+    });
+    for (const FIntPoint& Cell : SampleCells)
     {
         if (Cell == StartCell) continue;
         if (OccupiedAt(Cell)) continue;
         Out.Add({FString::Printf(TEXT("cell-%d-%d"), Cell.X, Cell.Y), CellBox(Cell), true, RpgLook::HexOf(RpgLook::kFloor)});
-        if (++Added == 2) break;
     }
 }
 

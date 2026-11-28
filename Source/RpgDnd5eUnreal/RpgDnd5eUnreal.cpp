@@ -16,6 +16,8 @@ void FRpgDnd5eUnrealModule::StartupModule()
                 Queue(Command, Args);
             })));
     }
+    Commands.Add(IConsoleManager::Get().RegisterConsoleCommand(TEXT("rpg.cam.level"), TEXT("Set camera level A–D"),
+        FConsoleCommandWithArgsDelegate::CreateLambda([this](const TArray<FString>& Args) { Queue(TEXT("level"), Args); })));
     UE_LOG(LogRpgPlay, Display, TEXT("RpgDnd5eUnreal module loaded"));
 }
 

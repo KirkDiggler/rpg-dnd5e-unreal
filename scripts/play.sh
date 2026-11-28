@@ -13,7 +13,7 @@ case "$SCENARIO" in
   tomb)   MEMBER_KEY=fighter; EXIT_AT=12; ACTS='rpg.play.click 2 1 @3,rpg.play.verb end-turn @6' ;;
   range)  MEMBER_KEY=archer;  EXIT_AT=6;  ACTS='rpg.play.click 4 1 @3' ;;
   walk)   MEMBER_KEY=walker;  EXIT_AT=10; ACTS='rpg.play.click 3 1 @3,rpg.play.where ue-walker @8' ;;
-  castle) MEMBER_KEY=castle_member; EXIT_AT=6; ACTS='' ;;
+  castle) MEMBER_KEY=castle_member; EXIT_AT=39; ACTS='' ;;
   *) usage ;;
 esac
 
@@ -43,8 +43,18 @@ if [ "$MODE" = --play ]; then
 else
   # A prior run must not stand in for a frame this run actually produced.
   if [ -e "$FRAME" ]; then unlink "$FRAME"; fi
-  COMMANDS="${ACTS:+$ACTS,}rpg.play.shot '$FRAME' @$((EXIT_AT - 1)),rpg.play.exit @$EXIT_AT"
-  timeout --kill-after=5s 90s "${EDITOR[@]}" -RenderOffscreen -unattended "-ExecCmds=$COMMANDS" > "$LOG" 2>&1 || RESULT=$?
+  if [ "$SCENARIO" = castle ]; then
+    for shot in A B C D shadow panel-wait panel; do rm -f "$OUT/castle-$shot.png"; done
+    ACTS="rpg.cam.level A @1,rpg.play.shot '$OUT/castle-A.png' @3"
+    ACTS+=",rpg.cam.level B @4,rpg.play.shot '$OUT/castle-B.png' @6,rpg.play.shot '$FRAME' @7"
+    ACTS+=",rpg.cam.level C @8,rpg.play.shot '$OUT/castle-C.png' @10,rpg.cam.level D @11,rpg.play.shot '$OUT/castle-D.png' @13"
+    ACTS+=",rpg.play.key Q @14,rpg.play.key E @15,rpg.play.click -3 16 cell @16,rpg.play.click -4 15 cell @17,rpg.play.click -3 16 cell @18,rpg.play.click -8 16 cell @19"
+    ACTS+=",rpg.play.click -7 14 cell @22,rpg.play.click -7 13 cell @24,rpg.play.click -6 12 cell @25,rpg.play.click -3 9 cell @26,rpg.play.shot '$OUT/castle-shadow.png' @28"
+    ACTS+=",rpg.play.shot '$OUT/castle-panel-wait.png' ui @29,rpg.play.verb wait @30,rpg.play.click -3 9 cell @33,rpg.play.click gate-2 @35,rpg.play.shot '$OUT/castle-panel.png' ui @37"
+  fi
+  if [ "$SCENARIO" = castle ]; then COMMANDS="$ACTS,rpg.play.exit @$EXIT_AT";
+  else COMMANDS="${ACTS:+$ACTS,}rpg.play.shot '$FRAME' @$((EXIT_AT - 1)),rpg.play.exit @$EXIT_AT"; fi
+  timeout --kill-after=5s 90s "${EDITOR[@]}" -RenderOffscreen -ResX=1280 -ResY=720 -unattended "-ExecCmds=$COMMANDS" > "$LOG" 2>&1 || RESULT=$?
 fi
 
 FAILS=0
@@ -186,10 +196,15 @@ case "$SCENARIO" in
   castle)
     native_or_colour alice BP_Chr_Rider_01 '#63B3ED'
     native_or_colour pedlar BP_Chr_Merchant_01 '#E53E3E'
-    if [ "$MOUNTED" -eq 1 ]; then
-      check 'two castle native subjects' matches 'PIXEL (alice|pedlar) .* NATIVE\r?$'
-      check 'exactly two native footprints' test "$(grep -acE 'PIXEL .+ NATIVE\r?$' "$LOG")" -eq 2
-    fi
+    for level in A B C D; do
+      python3 "$ROOT/scripts/lookcheck.py" "$OUT/castle-$level.png" "$LOG" camera "$level" "$MOUNTED" || FAILS=$((FAILS + 1))
+    done
+    check 'camera rotates both ways' counted 'CAM rotate yaw=' 2
+    check 'pedlar lost' logged 'SHADOW pedlar standing='
+    python3 "$ROOT/scripts/lookcheck.py" "$OUT/castle-shadow.png" "$LOG" shadow pedlar || FAILS=$((FAILS + 1))
+    check wait bash -c 'grep -aF "VERB wait alice" "$1" >/dev/null && grep -aF "STAY alice cause=encounter:intent:wait" "$1" >/dev/null' _ "$LOG"
+    python3 "$ROOT/scripts/lookcheck.py" "$OUT/castle-panel-wait.png" "$LOG" panel Wait || FAILS=$((FAILS + 1))
+    python3 "$ROOT/scripts/lookcheck.py" "$OUT/castle-panel.png" "$LOG" panel 'End Turn' || FAILS=$((FAILS + 1))
     check 'walls drawn' matches 'WALLS drawn=7\r?$'
     check 'nonempty roster' matches 'ROSTER n=[1-9][0-9]* '
     check 'pedlar is monster' logged 'FIGURE pedlar side=monster'
