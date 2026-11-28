@@ -2,6 +2,9 @@
 
 #include "Async/Async.h"
 #include "Containers/StringConv.h"
+#include "Dom/JsonObject.h"
+#include "Serialization/JsonReader.h"
+#include "Serialization/JsonSerializer.h"
 #include "Misc/Parse.h"
 #include "Misc/Paths.h"
 #include "RpgManifest.h"
@@ -159,6 +162,7 @@ struct URpgPlay::FState
     TArray<FString> PendingJoins;
     TArray<FRpgWall> Walls;
     TMap<FString, TPair<FString, bool>> Words;
+    TMap<FString, int32> Standing;
     bool bViewBusy = false;
     bool bViewPending = false;
     TArray<TPair<TArray<FString>, TArray<FString>>> OpeningSight;
@@ -335,6 +339,18 @@ void URpgPlay::AcceptBeat(const FString& Beat, const FString& Fields, const FStr
 {
     if (bLeaving || (!bJoining && !bReady) || !IsValid(Board)) return;
     UE_LOG(LogRpgPlay, Display, TEXT("BEAT %s act=%s"), *Beat, *CausedBy);
+    if (Beat == TEXT("ended")) bRunEnded = true;
+    FString Line = Beat;
+    TSharedPtr<FJsonObject> Payload;
+    if (FJsonSerializer::Deserialize(TJsonReaderFactory<>::Create(Fields), Payload) && Payload)
+    {
+        FString Member, Words, Cause;
+        if (Payload->TryGetStringField(TEXT("member"), Member)) Line += TEXT(" ") + Member;
+        if (Payload->TryGetStringField(TEXT("words"), Words) || Payload->TryGetStringField(TEXT("text"), Words)) Line += TEXT(": ") + Words;
+        if (Beat == TEXT("stayed") && Payload->TryGetStringField(TEXT("cause"), Cause) && Cause == TEXT("encounter:intent:wait"))
+            UE_LOG(LogRpgPlay, Display, TEXT("STAY %s cause=%s"), *Member, *Cause);
+    }
+    AddRecord(Line);
     if (Beat == TEXT("sighted"))
     {
         TArray<FString> Gained, Lost;
@@ -378,6 +394,7 @@ void URpgPlay::AcceptBeat(const FString& Beat, const FString& Fields, const FStr
     {
         Board->Enqueue(Steps);
         RefreshBoard();
+        PublishStatus();
     }
     else TryReady();
 }
@@ -501,10 +518,13 @@ void URpgPlay::RefreshView()
                     const FString Id = Read(Sighting.id), Word = Read(Sighting.stance);
                     if (!Word.IsEmpty()) ++Count;
                     Active->Words.Add(Id, TPair<FString, bool>(Word, Sighting.standing == 2));
+                    if (Sighting.standing && Sighting.has_position) Active->Standing.Add(Id, Sighting.standing);
+                    if (!Sighting.has_position) Active->Standing.Remove(Id);
                     Play->ApplyCachedWord(Id);
                     if (!Active->bViewPending) Play->ApplySightingPosition(Id, Sighting.has_position);
                 }
                 UE_LOG(LogRpgPlay, Display, TEXT("VIEW sightings=%d words=%d"), static_cast<int32>(Sightings.size()), Count);
+                Play->PublishStatus();
             }
             else { Play->LastWords = Why; Play->PublishStatus(); }
             Active->bViewBusy = false;
@@ -584,12 +604,23 @@ void URpgPlay::CancelOrLeave() { if (ArmedVerb) CancelSelection(); else Leave();
 void URpgPlay::PressVerb(int32 Verb)
 {
     if (!CanAct(TEXT("verb"))) return;
+    const auto Panel = BuildPanel();
+    if (!Panel.Verbs.ContainsByPredicate([Verb](const auto& Row) { return Row.Verb == Verb && Row.bEnabled; })) return;
     if (Verb == kEndTurn) EndTurn();
+    else if (Verb == WaitVerb) Wait();
     else if (Verb == kAttack || Verb == kMove)
     {
         ArmedVerb = Verb;
         if (Verb == kAttack) UE_LOG(LogRpgPlay, Display, TEXT("ARM attack"));
     }
+}
+
+void URpgPlay::Wait()
+{
+    if (!CanAct(TEXT("wait"))) return;
+    FAct Request;
+    Request.Verb = WaitVerb;
+    Act(MoveTemp(Request));
 }
 
 void URpgPlay::EndTurn()
@@ -602,8 +633,11 @@ void URpgPlay::EndTurn()
 
 void URpgPlay::Act(FAct Request)
 {
+#if WITH_DEV_AUTOMATION_TESTS
+    if (TestAct) { TestAct(Request.Verb, Request.Member); return; }
+#endif
     bActing = true;
-    const TCHAR* Verb = Request.Verb == kAttack ? TEXT("attack") : Request.Verb == kMove ? TEXT("move") : TEXT("end-turn");
+    const TCHAR* Verb = Request.Verb == kAttack ? TEXT("attack") : Request.Verb == kMove ? TEXT("move") : Request.Verb == WaitVerb ? TEXT("wait") : TEXT("end-turn");
     const FString Actor = Read(State->Options.member);
     UE_LOG(LogRpgPlay, Display, TEXT("VERB %s %s%s"), Verb, *Actor,
         *(Request.Arg.IsEmpty() ? FString() : TEXT(" ") + Request.Arg));
@@ -628,6 +662,10 @@ void URpgPlay::Act(FAct Request)
             rpgwire::Swing Swing;
             Ok = Session.Attack(Options.session, Options.member, Wire(Request.Member), Declaration, &Swing, &Error);
         }
+        else if (Request.Verb == WaitVerb)
+        {
+            Ok = Session.Wait(Options.session, Options.member, &Error);
+        }
         else
         {
             std::string Next;
@@ -643,7 +681,11 @@ void URpgPlay::Act(FAct Request)
         {
             URpgPlay* Play = Weak.Get();
             if (!Play) return;
-            if (!Ok) UE_LOG(LogRpgPlay, Display, TEXT("REFUSED %s %s"), Verb, *Last);
+            if (!Ok)
+            {
+                UE_LOG(LogRpgPlay, Display, TEXT("REFUSED %s %s"), Verb, *Last);
+                Play->AddRecord(Last);
+            }
             if (Refreshed)
             {
                 Play->State->Afforded_ = Offered;
@@ -659,7 +701,7 @@ void URpgPlay::Act(FAct Request)
 
 void URpgPlay::Leave()
 {
-    if (!CanAct(TEXT("end-turn"))) return;
+    if (!CanAct(TEXT("exit"))) return;
     bLeaving = true;
     const auto Active = State;
     const TWeakObjectPtr<URpgPlay> Weak(this);
@@ -702,6 +744,7 @@ void URpgPlay::PublishStatus() const
 {
     ReportStatus();
     if (OnStatus) OnStatus(StatusLine(TurnMember, State && State->Afforded_.clock == 2, LastWords));
+    if (OnPanel && State && bReady) OnPanel(BuildPanel());
 }
 
 void URpgPlay::BeginDestroy()
@@ -754,4 +797,127 @@ bool FRpgShadowLayoutTest::RunTest(const FString& Parameters)
     World->DestroyWorld(false);
     return !HasAnyErrors();
 }
+#endif
+
+namespace
+{
+    FRpgPanelModel MakePanel(const rpgwire::Afforded& Offer, const FString& Acting, const FString& Me,
+        const TMap<FString, int32>& Standing, const TArray<FString>& Record, bool bEnded)
+    {
+        FRpgPanelModel Model{Acting, Acting == Me, Offer.clock, {}, Standing, Record};
+        FRpgVerbButton End{kEndTurn, TEXT("End Turn"), false, {}};
+        if (!Model.bMyTurn && !Acting.IsEmpty()) End.Reason = TEXT("not your turn — ") + Acting + TEXT(" acts");
+        for (const auto& Row : Offer.declarations)
+        {
+            const FString Why = Row.available ? FString() : Read(Row.why);
+            switch (Row.verb)
+            {
+            case kAttack: Model.Verbs.Add({kAttack, TEXT("Attack"), Row.available, Why}); break;
+            case kMove: Model.Verbs.Add({kMove, TEXT("Move"), Row.available, Why}); break;
+            case kEndTurn: End = {kEndTurn, TEXT("End Turn"), Row.available, Why}; break;
+            default: break;
+            }
+        }
+        if (Offer.clock == 1) Model.Verbs.Add({URpgPlay::WaitVerb, TEXT("Wait"), Standing.FindRef(Me) == 1 && !bEnded, {}});
+        else Model.Verbs.Add(MoveTemp(End));
+        return Model;
+    }
+}
+
+void URpgPlay::AddRecord(const FString& Line)
+{
+#if !UE_BUILD_SHIPPING
+    if (Record.Num() == 8) Record.RemoveAt(0);
+    Record.Add(Line);
+#endif
+}
+
+FRpgPanelModel URpgPlay::BuildPanel() const
+{
+    if (!State) return {};
+    return MakePanel(State->Afforded_, TurnMember, Read(State->Options.member), State->Standing, Record, bRunEnded);
+}
+
+#if WITH_DEV_AUTOMATION_TESTS
+#define RPG_PANEL_TEST(Class, Name) \
+    IMPLEMENT_SIMPLE_AUTOMATION_TEST(Class, "RpgClient.RpgBoard.Panel." Name, \
+        EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+RPG_PANEL_TEST(FRpgPanelEndTest, "EndTurnOfferedOnlyWhenAfforded")
+bool FRpgPanelEndTest::RunTest(const FString& Parameters)
+{
+    rpgwire::Afforded Offer{2, {{"a", 1, 0, true, {}}, {"e", 3, 0, true, {}}}};
+    auto Panel = MakePanel(Offer, TEXT("alice"), TEXT("alice"), {}, {}, false);
+    TestTrue(TEXT("offered End Turn enabled"), Panel.Verbs.Num() == 2 && Panel.Verbs.Last().bEnabled);
+    Offer.declarations.back() = {{}, 3, 0, false, "engine says no"};
+    Panel = MakePanel(Offer, TEXT("alice"), TEXT("alice"), {}, {}, false);
+    TestTrue(TEXT("withheld End Turn preserves why"), Panel.Verbs.Num() == 2 && !Panel.Verbs.Last().bEnabled && Panel.Verbs.Last().Reason == TEXT("engine says no"));
+    return !HasAnyErrors();
+}
+
+RPG_PANEL_TEST(FRpgPanelWhyTest, "WithheldVerbIsGreyedWithTheEnginesWhy")
+bool FRpgPanelWhyTest::RunTest(const FString& Parameters)
+{
+    const auto Panel = MakePanel({1, {{{}, 1, 0, false, "no target"}}}, TEXT("alice"), TEXT("alice"), {}, {}, false);
+    TestTrue(TEXT("withheld attack shows engine words"), Panel.Verbs.Num() == 2 && !Panel.Verbs[0].bEnabled && Panel.Verbs[0].Reason == TEXT("no target"));
+    return !HasAnyErrors();
+}
+
+RPG_PANEL_TEST(FRpgPanelOmittedTest, "OmittedVerbIsNotAButton")
+bool FRpgPanelOmittedTest::RunTest(const FString& Parameters)
+{
+    const auto Panel = MakePanel({1, {{"a", 1, 0, true, {}}}}, TEXT("alice"), TEXT("alice"), {}, {}, false);
+    TestTrue(TEXT("only attack and commit slot"), Panel.Verbs.Num() == 2 && Panel.Verbs[0].Label == TEXT("Attack") && Panel.Verbs[1].Label == TEXT("Wait"));
+    return !HasAnyErrors();
+}
+
+RPG_PANEL_TEST(FRpgPanelCommitTest, "CommitSlotIsWaitOnTheWorldClockAndEndTurnOnTheTurnClock")
+bool FRpgPanelCommitTest::RunTest(const FString& Parameters)
+{
+    const FString Me = TEXT("alice");
+    auto Panel = MakePanel({1, {}}, Me, Me, {{Me, 1}}, {}, false);
+    TestTrue(TEXT("world clock offers Wait to an up member"), Panel.Verbs.Num() == 1 && Panel.Verbs[0].Label == TEXT("Wait") && Panel.Verbs[0].bEnabled);
+    Panel = MakePanel({1, {}}, Me, Me, {{Me, 2}}, {}, false);
+    TestTrue(TEXT("downed cannot wait"), Panel.Verbs.Num() == 1 && !Panel.Verbs[0].bEnabled);
+    Panel = MakePanel({1, {}}, Me, Me, {{Me, 1}}, {}, true);
+    TestTrue(TEXT("ended run cannot wait"), Panel.Verbs.Num() == 1 && !Panel.Verbs[0].bEnabled);
+    Panel = MakePanel({2, {{"e", 3, 0, true, {}}}}, Me, Me, {}, {}, false);
+    TestTrue(TEXT("turn clock offers End Turn"), Panel.Verbs.Num() == 1 && Panel.Verbs[0].Label == TEXT("End Turn") && Panel.Verbs[0].bEnabled);
+    Panel = MakePanel({2, {}}, TEXT("pedlar"), Me, {}, {}, false);
+    TestTrue(TEXT("other turn retains the disabled slot"), Panel.Verbs.Num() == 1 && !Panel.Verbs[0].bEnabled && Panel.Verbs[0].Reason == TEXT("not your turn — pedlar acts"));
+    return !HasAnyErrors();
+}
+
+RPG_PANEL_TEST(FRpgPanelAttackTest, "AttackArmsThenClickSwings")
+bool FRpgPanelAttackTest::RunTest(const FString& Parameters)
+{
+    auto* Play = NewObject<URpgPlay>();
+    Play->bReady = true;
+    const FString Member = TEXT("pedlar");
+    Play->State = MakeShared<URpgPlay::FState, ESPMode::ThreadSafe>(FRpgTarget{});
+    Play->State->Afforded_ = {1, {{"a", 1, 0, true, {}}}};
+    int32 Swings = 0;
+    Play->TestAct = [&](int32 Verb, const FString& Target) { if (Verb == 1 && Target == Member) ++Swings; };
+    Play->PressVerb(1);
+    TestEqual(TEXT("arm attack without swinging"), Play->ArmedVerb, 1);
+    TestEqual(TEXT("not sent before target"), Swings, 0);
+    Play->ClickFigure(Member);
+    TestEqual(TEXT("dispatched exactly one Attack for the target"), Swings, 1);
+    TestEqual(TEXT("selection consumed"), Play->ArmedVerb, 0);
+    return !HasAnyErrors();
+}
+
+RPG_PANEL_TEST(FRpgPanelStandingTest, "StandingListsFigures")
+bool FRpgPanelStandingTest::RunTest(const FString& Parameters)
+{
+    auto* Play = NewObject<URpgPlay>();
+    Play->State = MakeShared<URpgPlay::FState, ESPMode::ThreadSafe>(FRpgTarget{});
+    Play->State->Standing.Add(TEXT("alice"), 1);
+    Play->State->Standing.Add(TEXT("pedlar"), 2);
+    const auto Model = Play->BuildPanel();
+    TestEqual(TEXT("Alice up"), Model.Standing.FindRef(TEXT("alice")), 1);
+    TestEqual(TEXT("pedlar downed"), Model.Standing.FindRef(TEXT("pedlar")), 2);
+    return !HasAnyErrors();
+}
+#undef RPG_PANEL_TEST
 #endif

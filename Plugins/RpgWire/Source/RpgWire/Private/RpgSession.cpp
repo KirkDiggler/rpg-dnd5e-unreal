@@ -288,6 +288,18 @@ bool Session::Attack(const std::string& session, const std::string& attacker, co
     return true;
 }
 
+bool Session::Wait(const std::string& session, const std::string& member, std::string* error)
+{
+    auto stub = v1::SessionService::NewStub(channel_);
+    v1::WaitRequest request;
+    request.set_session(session);
+    request.set_member(member);
+    v1::WaitResponse response;
+    auto context = Context();
+    const auto status = stub->Wait(context.get(), request, &response);
+    return status.ok() || Refused(status, "Wait", error);
+}
+
 bool Session::EndTurn(const std::string& session, const std::string& member, const std::string& declaration_id,
                       std::string* next, bool* round_wrapped, std::string* error)
 {

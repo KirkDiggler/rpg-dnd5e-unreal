@@ -167,6 +167,8 @@ public:
 
     // Ends the member's turn; `next` is who acts after it. A driven turn in
     // between runs inside the call, and reaches the client through the record.
+    bool Wait(const std::string& session, const std::string& member, std::string* error);
+
     bool EndTurn(const std::string& session, const std::string& member, const std::string& declaration_id,
                  std::string* next, bool* round_wrapped, std::string* error);
 

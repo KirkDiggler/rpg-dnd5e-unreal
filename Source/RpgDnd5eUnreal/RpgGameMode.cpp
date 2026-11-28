@@ -109,6 +109,16 @@ void ARpgGameMode::StartPlay()
             GameModule().Ready(Mode);
         },
         [Weak] { if (ARpgGameMode* Mode = Weak.Get()) Mode->Left(); });
+    Play->OnPanel = [Weak](const FRpgPanelModel& Model)
+    {
+        auto* Mode = Weak.Get();
+        const auto* PC = Mode ? Mode->GetWorld()->GetFirstPlayerController() : nullptr;
+        if (auto* Hud = PC ? Cast<ARpgHud>(PC->GetHUD()) : nullptr)
+        {
+            Hud->SetPlay(Mode->Play);
+            Hud->SetPanel(Model);
+        }
+    };
     if (!Target.ShotOnJoin.IsEmpty())
     {
         Play->SetOnFirstJoin([Weak, Path = Target.ShotOnJoin]
@@ -177,6 +187,7 @@ void ARpgGameMode::Inject(const FString& Command, const TArray<FString>& Args)
         if (Args[0] == TEXT("attack")) Play->PressVerb(1);
         else if (Args[0] == TEXT("move")) Play->PressVerb(2);
         else if (Args[0] == TEXT("end-turn")) Play->PressVerb(3);
+        else if (Args[0] == TEXT("wait")) Play->PressVerb(URpgPlay::WaitVerb);
     }
     else if (Command == TEXT("exit") && Args.IsEmpty())
     {

@@ -8,6 +8,24 @@ RPGBOARD_API DECLARE_LOG_CATEGORY_EXTERN(LogRpgPlay, Log, All);
 
 class ARpgBoard;
 
+struct FRpgVerbButton
+{
+    int32 Verb = 0;
+    FString Label;
+    bool bEnabled = false;
+    FString Reason;
+};
+
+struct FRpgPanelModel
+{
+    FString TurnMember;
+    bool bMyTurn = false;
+    int32 Clock = 0;
+    TArray<FRpgVerbButton> Verbs;
+    TMap<FString, int32> Standing;
+    TArray<FString> Record;
+};
+
 struct RPGBOARD_API FRpgTarget
 {
     FString Address, Session, Member, Player, ShotOnJoin;
@@ -20,6 +38,10 @@ class RPGBOARD_API URpgPlay final : public UObject
     GENERATED_BODY()
 
 public:
+    static constexpr int32 WaitVerb = -1; // a commit-slot action, not a wire declaration
+    using FPanel = TFunction<void(const FRpgPanelModel&)>;
+    FPanel OnPanel;
+    void Wait();
     using FStatus = TFunction<void(const FString&)>;
     using FReady = TFunction<void(bool Ok, const FString& Detail)>;
     using FLeft = TFunction<void()>;
@@ -54,6 +76,15 @@ private:
     FLeft OnLeft;
     FString TurnMember;
     FString LastWords;
+    TArray<FString> Record;
+    bool bRunEnded = false;
+    void AddRecord(const FString& Line);
+    FRpgPanelModel BuildPanel() const;
+#if WITH_DEV_AUTOMATION_TESTS
+    friend class FRpgPanelAttackTest;
+    friend class FRpgPanelStandingTest;
+    TFunction<void(int32, const FString&)> TestAct;
+#endif
     TFunction<void()> OnFirstJoin;
     bool bJoining = false;
     bool bJoined = false;
