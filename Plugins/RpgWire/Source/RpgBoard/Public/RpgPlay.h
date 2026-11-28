@@ -61,6 +61,9 @@ private:
     bool bActing = false;
     int32 ArmedVerb = 0;
     void SetActingFromTurn();
+    void ApplySightingPosition(const FString& Member, bool bHasPosition);
+    friend class FRpgShadowSightingTest;
+    friend class FRpgShadowLayoutTest;
     bool bLeaving = false;
 
     void AcceptBeat(const FString& Beat, const FString& Fields, const FString& Act);

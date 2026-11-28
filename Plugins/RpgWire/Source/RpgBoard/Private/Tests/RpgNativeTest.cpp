@@ -33,3 +33,27 @@ bool FRpgNativeDownedTest::RunTest(const FString& Parameters)
     return !HasAnyErrors();
 }
 #endif
+
+#if WITH_DEV_AUTOMATION_TESTS
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FRpgShadowGainTest, "RpgClient.RpgBoard.Native.ShadowOnLostReplacesOnGain", EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FRpgShadowGainTest::RunTest(const FString& Parameters)
+{
+    UWorld* World = UWorld::CreateWorld(EWorldType::Game, false);
+    auto* Board = World->SpawnActor<ARpgBoard>();
+    const FString Member = TEXT("shadow-test");
+    Board->PlaceFigure(Member, ERpgSide::Npc, FIntPoint(1, 1));
+    Board->SetFigureDowned(Member, true);
+    Board->ShadowFigure(Member);
+    TestTrue(TEXT("lost leaves a shadow"), Board->HasShadow(Member));
+    TArray<FRpgShotSubject> Subjects;
+    Board->ShotSubjects(Subjects);
+    const auto* Shadow = Subjects.FindByPredicate([&](const auto& Subject) { return Subject.What == Member; });
+    TestTrue(TEXT("lost has a shadow footprint rather than a live footprint"), Shadow && Shadow->Hex == TEXT("SHADOW"));
+    Board->PlaceFigure(Member, ERpgSide::Npc, FIntPoint(2, 1));
+    TestFalse(TEXT("gain replaces the shadow"), Board->HasShadow(Member));
+    Board->ShotSubjects(Subjects);
+    TestEqual(TEXT("exactly one live footprint after gain"), Subjects.FilterByPredicate([&](const auto& Subject) { return Subject.What == Member && Subject.Hex != TEXT("SHADOW"); }).Num(), 1);
+    World->DestroyWorld(false);
+    return !HasAnyErrors();
+}
+#endif

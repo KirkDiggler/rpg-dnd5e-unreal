@@ -9,6 +9,7 @@ inline constexpr float kRpgEaseSeconds = 0.5f, kRpgDeadZone = 0.4f;
 inline constexpr float kRpgTiltMinDeg = -80.f, kRpgTiltMaxDeg = -20.f;
 inline constexpr float kRpgRotateDegPerSecond = 70.f;
 inline constexpr int32 kRpgDefaultLevel = 1;
+inline const FLinearColor kRpgShadowColour(0.35f, 0.35f, 0.38f, 0.38f);
 inline const FLinearColor kPlayer = FLinearColor::FromSRGBColor(FColor(0x31,0x82,0xCE)), kPlayerActive = FLinearColor::FromSRGBColor(FColor(0x63,0xB3,0xED));
 inline const FLinearColor kMonster = FLinearColor::FromSRGBColor(FColor(0xE5,0x3E,0x3E)), kMonsterActive = FLinearColor::FromSRGBColor(FColor(0xFC,0x81,0x81));
 inline const FLinearColor kNpc = FLinearColor::FromSRGBColor(FColor(0xD6,0x9E,0x2E)), kNpcActive = FLinearColor::FromSRGBColor(FColor(0xF6,0xD5,0x5C));

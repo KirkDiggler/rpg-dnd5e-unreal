@@ -21,6 +21,7 @@ DEFINE_LOG_CATEGORY(LogRpgPlay);
 
 #if WITH_DEV_AUTOMATION_TESTS
 #include "Misc/AutomationTest.h"
+#include "Engine/World.h"
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FRpgTargetTest, "RpgBoard.Target.FourSwitchesParseAndAPartialOneIsRefused",
     EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
@@ -343,7 +344,11 @@ void URpgPlay::AcceptBeat(const FString& Beat, const FString& Fields, const FStr
             else State->OpeningSight.Emplace(MoveTemp(Gained), MoveTemp(Lost));
         }
     }
-    if (Beat == TEXT("cells_revealed")) State->bReadAtlas = true;
+    if (Beat == TEXT("cells_revealed"))
+    {
+        State->bReadAtlas = true;
+        RefreshView();
+    }
 
     TArray<FMotionStep> Steps;
     PlanMotion(Beat, Fields, Board->Cells, Steps);
@@ -383,7 +388,7 @@ void URpgPlay::ApplySight(const TArray<FString>& Gained, const TArray<FString>& 
     {
         State->PendingJoins.Remove(Member);
         if (!Board->HasFigure(Member)) continue;
-        Board->RemoveFigure(Member);
+        Board->ShadowFigure(Member);
         UE_LOG(LogRpgPlay, Display, TEXT("LOST %s"), *Member);
     }
     for (const FString& Member : Gained)
@@ -497,6 +502,7 @@ void URpgPlay::RefreshView()
                     if (!Word.IsEmpty()) ++Count;
                     Active->Words.Add(Id, TPair<FString, bool>(Word, Sighting.standing == 2));
                     Play->ApplyCachedWord(Id);
+                    if (!Active->bViewPending) Play->ApplySightingPosition(Id, Sighting.has_position);
                 }
                 UE_LOG(LogRpgPlay, Display, TEXT("VIEW sightings=%d words=%d"), static_cast<int32>(Sightings.size()), Count);
             }
@@ -706,3 +712,46 @@ void URpgPlay::BeginDestroy()
     }
     Super::BeginDestroy();
 }
+
+void URpgPlay::ApplySightingPosition(const FString& Member, bool bHasPosition)
+{
+    if (!bHasPosition) Board->ClearShadow(Member);
+}
+
+#if WITH_DEV_AUTOMATION_TESTS
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FRpgShadowSightingTest, "RpgClient.RpgBoard.Native.ShadowClearedByNoPositionSighting", EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FRpgShadowSightingTest::RunTest(const FString& Parameters)
+{
+    UWorld* World = UWorld::CreateWorld(EWorldType::Game, false);
+    auto* Board = World->SpawnActor<ARpgBoard>();
+    auto* Play = URpgPlay::Create(Board, Board, {}, {}, {});
+    const FString Member = TEXT("shadow-test");
+    Board->PlaceFigure(Member, ERpgSide::Npc, FIntPoint(1, 1));
+    Board->ShadowFigure(Member);
+    Play->ApplySightingPosition(Member, true);
+    TestTrue(TEXT("a sighting with a position retains the shadow until gain"), Board->HasShadow(Member));
+    Play->ApplySightingPosition(Member, false);
+    TestFalse(TEXT("no position clears the shadow"), Board->HasShadow(Member));
+    World->DestroyWorld(false);
+    return !HasAnyErrors();
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FRpgShadowLayoutTest, "RpgClient.RpgBoard.Native.CellsRevealedClearsNothing", EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FRpgShadowLayoutTest::RunTest(const FString& Parameters)
+{
+    UWorld* World = UWorld::CreateWorld(EWorldType::Game, false);
+    auto* Board = World->SpawnActor<ARpgBoard>();
+    auto* Play = URpgPlay::Create(Board, Board, {}, {}, {});
+    Play->State = MakeShared<URpgPlay::FState, ESPMode::ThreadSafe>(FRpgTarget{});
+    Play->bReady = true;
+    // Suppress wire calls; this beat is only the layout consumer under test.
+    Play->State->bRefreshing = true;
+    const FString Member = TEXT("shadow-test");
+    Board->PlaceFigure(Member, ERpgSide::Npc, FIntPoint(1, 1));
+    Board->ShadowFigure(Member);
+    Play->AcceptBeat(TEXT("cells_revealed"), TEXT("{\"scenery\":[{\"x\":1,\"y\":1}]}"), TEXT("fixture"));
+    TestTrue(TEXT("layout is not a current sighting"), Board->HasShadow(Member));
+    World->DestroyWorld(false);
+    return !HasAnyErrors();
+}
+#endif

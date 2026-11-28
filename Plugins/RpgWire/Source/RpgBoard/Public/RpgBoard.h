@@ -43,6 +43,9 @@ public:
     bool FloorUnder(const FVector& Origin, const FVector& Direction, FIntPoint& Cell) const;
     ACameraActor* Camera() const;
     void Clear();
+    void ShadowFigure(const FString& Member);
+    void ClearShadow(const FString& Member);
+    bool HasShadow(const FString& Member) const;
     void SetFocus(const FString& Member);
     void SetActing(const FString& Member);
     FRpgCameraState& CameraState();
@@ -95,6 +98,8 @@ private:
     TMap<FString, ERpgSide> Sides;
     TMap<FString, FString> Words;
     TMap<FString, bool> Downed;
+    UPROPERTY() TMap<FString, TObjectPtr<AActor>> Shadows;
+    TMap<FString, int32> ShadowStanding;
     FBox FloorBounds = FBox(ForceInit);
     UPROPERTY() TArray<TObjectPtr<AActor>> Walls;
     UPROPERTY() TObjectPtr<AActor> Ground;

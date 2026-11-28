@@ -19,6 +19,9 @@
 #include "Engine/HitResult.h"
 #include "Engine/World.h"
 #include "Materials/Material.h"
+#include "Materials/MaterialInstanceDynamic.h"
+#include "Components/MeshComponent.h"
+#include "Components/SkeletalMeshComponent.h"
 #include "ProceduralMeshComponent.h"
 #include "RpgPlay.h"
 #include "Serialization/JsonSerializer.h"
@@ -336,6 +339,15 @@ void ARpgBoard::ShotSubjects(TArray<FRpgShotSubject>& Out) const
                 RpgLook::HexOf(RpgLook::FigureColour(*Side, Words.FindRef(Pair.Key), Pair.Key == Marked, Downed.FindRef(Pair.Key)))});
         }
     }
+    for (const auto& Pair : Shadows)
+    {
+        if (!IsValid(Pair.Value.Get())) continue;
+        FBox Bounds(ForceInit);
+        TInlineComponentArray<UMeshComponent*> Meshes(Pair.Value.Get());
+        for (const UMeshComponent* Mesh : Meshes)
+            if (Mesh->IsVisible() && !Mesh->bHiddenInGame) Bounds += Mesh->Bounds.GetBox();
+        if (Bounds.IsValid) Out.Add({Pair.Key, Bounds, false, TEXT("SHADOW")});
+    }
     auto OccupiedAt = [this](const FIntPoint& Cell)
     {
         for (const auto& Figure : Figures)
@@ -375,6 +387,7 @@ AActor* ARpgBoard::SpawnNative(UClass* Class, const FVector& Location) const
 
 void ARpgBoard::PlaceFigure(const FString& Member, ERpgSide Side, const FIntPoint& Cell, const rpgwire::Member* Identity)
 {
+    ClearShadow(Member);
     if (HasFigure(Member)) return;
     const FString Asset = Manifest && Identity ? Manifest->StandingFor(*Identity) : FString();
     if (!Asset.IsEmpty())
@@ -643,6 +656,9 @@ void ARpgBoard::Clear()
         if (IsValid(Pair.Value.Get())) Pair.Value->Destroy();
     }
     Figures.Reset();
+    for (const auto& Pair : Shadows) if (IsValid(Pair.Value.Get())) Pair.Value->Destroy();
+    Shadows.Reset();
+    ShadowStanding.Reset();
     NativeFigures.Reset();
     NativeClasses.Reset();
     Sides.Reset();
@@ -657,4 +673,46 @@ void ARpgBoard::Clear()
     if (IsValid(Marker.Get())) Marker->Destroy();
     Marker = nullptr;
     Floor->ClearAllMeshSections();
+}
+
+bool ARpgBoard::HasShadow(const FString& Member) const { return IsValid(Shadows.FindRef(Member).Get()); }
+void ARpgBoard::ShadowFigure(const FString& Member)
+{
+    AActor* Figure = Figures.FindRef(Member);
+    if (!IsValid(Figure)) return;
+    ClearShadow(Member);
+    // The record's last cell may be ahead of a still-playing walk. Freeze at
+    // that cell, not partway through an animation the observer has lost.
+    if (const FIntPoint* Cell = CellOf(Member)) Figure->SetActorLocation(At(*Cell, Figure->GetActorLocation().Z));
+    const int32 Standing = Downed.FindRef(Member) ? 2 : 1;
+    UMaterial* Base = LoadObject<UMaterial>(nullptr, TEXT("/Engine/EngineDebugMaterials/M_SimpleUnlitTranslucent.M_SimpleUnlitTranslucent"));
+    if (Base)
+    {
+        auto* Material = UMaterialInstanceDynamic::Create(Base, Figure);
+        Material->SetVectorParameterValue(TEXT("Color"), RpgLook::kRpgShadowColour);
+        Material->SetScalarParameterValue(TEXT("Opacity"), RpgLook::kRpgShadowColour.A);
+        TInlineComponentArray<UMeshComponent*> Meshes(Figure);
+        for (UMeshComponent* Mesh : Meshes)
+        {
+            Mesh->SetCastShadow(false);
+            for (int32 Slot = 0; Slot < Mesh->GetNumMaterials(); ++Slot) Mesh->SetMaterial(Slot, Material);
+        }
+    }
+    Figure->SetActorEnableCollision(false);
+    Figure->SetActorTickEnabled(false);
+    if (auto* Character = Cast<ACharacter>(Figure)) Character->GetMesh()->bPauseAnims = true;
+    Shadows.Add(Member, Figure);
+    ShadowStanding.Add(Member, Standing);
+    Figures.Remove(Member); // Remove live state without destroying the shadow actor.
+    RemoveFigure(Member);
+    UE_LOG(LogRpgPlay, Display, TEXT("SHADOW %s standing=%d"), *Member, Standing);
+}
+
+void ARpgBoard::ClearShadow(const FString& Member)
+{
+    AActor* Figure = Shadows.FindRef(Member);
+    if (!Shadows.Remove(Member)) return;
+    if (IsValid(Figure)) Figure->Destroy();
+    ShadowStanding.Remove(Member);
+    UE_LOG(LogRpgPlay, Display, TEXT("SHADOW cleared %s"), *Member);
 }
