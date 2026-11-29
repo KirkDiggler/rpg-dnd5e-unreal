@@ -13,7 +13,7 @@ case "$SCENARIO" in
   tomb)   MEMBER_KEY=fighter; EXIT_AT=12; ACTS='rpg.play.click 2 1 @3,rpg.play.verb end-turn @6' ;;
   range)  MEMBER_KEY=archer;  EXIT_AT=6;  ACTS='rpg.play.click 4 1 @3' ;;
   walk)   MEMBER_KEY=walker;  EXIT_AT=10; ACTS='rpg.play.click 3 1 @3,rpg.play.where ue-walker @8' ;;
-  castle) MEMBER_KEY=castle_member; EXIT_AT=49; ACTS='' ;;
+  castle) MEMBER_KEY=castle_member; EXIT_AT=53; ACTS='' ;;
   lobby)  ;;
   *) usage ;;
 esac
@@ -111,7 +111,7 @@ else
     for shot in A B C D shadow panel-wait panel bar events-walk events say; do rm -f "$OUT/castle-$shot.png"; done
     ACTS="rpg.cam.level A @1,rpg.play.shot '$OUT/castle-A.png' @3"
     ACTS+=",rpg.cam.level B @4,rpg.play.shot '$OUT/castle-B.png' @6,rpg.play.shot '$FRAME' @7,rpg.play.shot '$OUT/castle-bar.png' ui @7.5"
-    ACTS+=",rpg.play.verb say @8,rpg.play.figure pedlar @9,rpg.play.shot '$OUT/castle-say.png' ui @10,rpg.play.option tonight @11"
+    ACTS+=",rpg.play.pointer down Say @8,rpg.play.pointer up refresh @8.5,rpg.play.pointer up Say @9,rpg.play.figure pedlar @10,rpg.play.shot '$OUT/castle-say.png' ui @11,rpg.play.option tonight @12,rpg.play.pointer down Help @13,rpg.play.pointer up Help @13.5,rpg.play.pointer down Dodge @15,rpg.play.pointer up Dodge @15.5"
     ACTS+=",rpg.cam.level C @18,rpg.play.shot '$OUT/castle-C.png' @20,rpg.cam.level D @21,rpg.play.shot '$OUT/castle-D.png' @23"
     ACTS+=",rpg.play.key Q @24,rpg.play.key E @25,rpg.play.click -3 16 cell @26,rpg.play.click -4 15 cell @27,rpg.play.click -3 16 cell @28,rpg.play.shot '$OUT/castle-events-walk.png' ui @28.5,rpg.play.click -8 16 cell @29"
     ACTS+=",rpg.play.click -7 14 cell @32,rpg.play.click -7 13 cell @34,rpg.play.click -6 12 cell @35,rpg.play.click -3 9 cell @36,rpg.play.shot '$OUT/castle-shadow.png' @38"
@@ -274,6 +274,9 @@ case "$SCENARIO" in
     check wait bash -c 'grep -aF "VERB wait alice" "$1" >/dev/null && grep -aF "STAY alice cause=encounter:intent:wait" "$1" >/dev/null' _ "$LOG"
     python3 "$ROOT/scripts/lookcheck.py" "$OUT/castle-panel-wait.png" "$LOG" panel Wait || FAILS=$((FAILS + 1))
     python3 "$ROOT/scripts/lookcheck.py" "$OUT/castle-panel.png" "$LOG" panel 'End Turn' || FAILS=$((FAILS + 1))
+    for target in say help activate; do
+      check "panel click $target" python3 "$ROOT/scripts/lookcheck.py" pointer "$LOG" "$target"
+    done
     check 'panel say' bash -c 'grep -aqF "VERB speak pedlar tonight" "$1" && ! grep -aqF "REFUSED speak " "$1" && python3 "$2" "$3" "$1" panel "What’s all the bustle?" && python3 "$2" "$3" "$1" panel "Oi! Pedlar! What have you got to sell?"' _ "$LOG" "$ROOT/scripts/lookcheck.py" "$OUT/castle-say.png"
     check 'panel activate' python3 "$ROOT/scripts/lookcheck.py" "$OUT/castle-bar.png" "$LOG" activate opening
     if [ "$MOUNTED" -eq 1 ]; then

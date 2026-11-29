@@ -265,6 +265,10 @@ void ARpgGameMode::Inject(const FString& Command, const TArray<FString>& Args)
     {
         Play->ClickFigure(Args[0]);
     }
+    else if (Command == TEXT("pointer") && Args.Num() == 2 && Controller)
+    {
+        if (auto* Hud = Cast<ARpgHud>(Controller->GetHUD())) Hud->DebugPointer(Args[1], Args[0] == TEXT("down"));
+    }
     else if (Command == TEXT("option") && Args.Num() == 1)
     {
         Play->PressOption(Args[0]);

@@ -7,7 +7,7 @@
 
 void FRpgDnd5eUnrealModule::StartupModule()
 {
-    for (const TCHAR* Verb : {TEXT("click"), TEXT("figure"), TEXT("option"), TEXT("key"), TEXT("verb"), TEXT("where"), TEXT("status"), TEXT("exit"), TEXT("shot")})
+    for (const TCHAR* Verb : {TEXT("click"), TEXT("figure"), TEXT("pointer"), TEXT("option"), TEXT("key"), TEXT("verb"), TEXT("where"), TEXT("status"), TEXT("exit"), TEXT("shot")})
     {
         const FString Name = FString(TEXT("rpg.play.")) + Verb;
         Commands.Add(IConsoleManager::Get().RegisterConsoleCommand(*Name, TEXT("Inject play input or ask the board for evidence"),

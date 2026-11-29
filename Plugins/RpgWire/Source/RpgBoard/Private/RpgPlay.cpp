@@ -685,7 +685,7 @@ void URpgPlay::PressVerb(const FString& DeclarationId)
     {
         ArmedVerb = Found->Verb;
         ArmedDeclaration = DeclarationId;
-        if (ArmedVerb == kAttack) UE_LOG(LogRpgPlay, Display, TEXT("ARM attack"));
+        UE_LOG(LogRpgPlay, Display, TEXT("ARM %s"), *Found->Label.ToLower());
         return;
     }
     FAct Request;

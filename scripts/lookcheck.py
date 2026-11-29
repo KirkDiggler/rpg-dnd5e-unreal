@@ -157,7 +157,42 @@ def special(image, subjects, buttons, level, settled, bar, events, described, sh
     return False
 
 
+def pointer_gate(log, action):
+    label = {'say': 'Say', 'help': 'Help', 'activate': 'Dodge'}[action]
+    events = [row.split('LogRpgPlay: Display: ', 1)[1].strip()
+              for row in Path(log).read_text(errors='replace').splitlines() if 'LogRpgPlay: Display: ' in row]
+    clicks = []
+    for phase in ('down', 'up'):
+        pattern = rf'^POINTER {phase} {label} enabled=([01]) x=(\S+) y=(\S+) why=(.*)$'
+        matches = [(i, re.match(pattern, row)) for i, row in enumerate(events) if re.match(pattern, row)]
+        if len(matches) != 1:
+            return False
+        clicks.append(matches[0])
+    (a, down), (b, up) = clicks
+    if a >= b or down.groups()[:3] != up.groups()[:3]:
+        return False
+    coords = tuple(map(float, down.groups()[1:3]))
+    rows = [re.match(rf'^PANEL {label} (\d+) (\d+) (\d+) (\d+) enabled=([01])$', row) for row in events[:a]]
+    rect = next((row for row in reversed(rows) if row), None)
+    if not rect:
+        return False
+    l, t, r, h = map(int, rect.groups()[:4])
+    if rect[5] != down[1] or abs((l+r)/2 - coords[0]) > 1 or abs((t+h)/2 - coords[1]) > 1:
+        return False
+    after = events[b+1:]
+    wanted = {'say': 'ARM say', 'activate': 'VERB activate Dodge '} .get(action)
+    if wanted:
+        hits = [i for i, row in enumerate(events) if row.startswith(wanted)]
+        return down[1] == '1' and len(hits) == 1 and hits[0] > b and not any(
+            row.startswith('REFUSED activate ') for row in after) if action == 'activate' else down[1] == '1' and len(hits) == 1 and hits[0] > b
+    after = after[:next((i for i, row in enumerate(after) if row.startswith('VERB move ') or row.startswith('POINTER down ')), len(after))]
+    return down[1] == '0' and bool(down[4]) and not any(
+        row.startswith(('ARM ', 'VERB ', 'WORLD pointer ')) for row in events[a+1:b] + after)
+
+
 def main():
+    if len(sys.argv) == 4 and sys.argv[1] == 'pointer':
+        return int(not pointer_gate(sys.argv[2], sys.argv[3]))
     if len(sys.argv) < 3:
         print('usage: lookcheck.py <frame.png> <run-log> [camera LEVEL MOUNTED|shadow MEMBER|panel LABEL|activate opening|skin LABEL|events opening|walk|after-wait]', file=sys.stderr)
         return 1
