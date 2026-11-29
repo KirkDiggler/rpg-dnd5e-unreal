@@ -18,6 +18,7 @@
 #include <functional>
 #include <map>
 #include <memory>
+#include <optional>
 #include <string>
 #include <utility>
 #include <vector>
@@ -36,6 +37,13 @@ struct Atlas;
 using Cell = std::pair<int, int>;
 
 /// One thing a member's turn lets it do right now, as Afford reports it.
+struct SpeechLine
+{
+    std::string member, id, text;
+    std::uint64_t revision = 0;
+    bool enabled = false;
+};
+
 struct Declaration
 {
     std::string id;       // the selector a verb carries; empty when unavailable
@@ -44,6 +52,7 @@ struct Declaration
     bool available = false;
     std::string why;      // the engine's words when it is not
     std::string verb_name; // generated enum name, for diagnostic display
+    std::vector<SpeechLine> lines;
 };
 
 /// What Afford said: which kind of time the member is in, and what it may do.
@@ -121,6 +130,16 @@ struct Sighting
     bool has_position = false; // live or remembered placement; false for known-of
 };
 
+struct StoryCheck
+{
+    std::string label, expression;
+    int total = 0, of = 0;
+    std::optional<int> against;
+    std::optional<bool> beaten;
+    std::vector<int> faces;
+    std::vector<std::pair<std::string, int>> modifiers;
+};
+
 // One act addressed to the seated reader. Names come only from its roster.
 struct Act
 {
@@ -134,6 +153,7 @@ struct Act
     std::string refusal;
     std::string subject, subject_name, target, target_name;
     std::string words, roll_line, text;
+    std::optional<StoryCheck> check;
     int kind = 0; // generated oneof case, for diagnostics
     Kind display = Kind::Other;
     std::string speech_verb;
@@ -190,6 +210,7 @@ public:
 
     // Ends the member's turn; `next` is who acts after it. A driven turn in
     // between runs inside the call, and reaches the client through the record.
+    bool Speak(const std::string& session, const std::string& member, const SpeechLine& line, std::string* error);
     bool Wait(const std::string& session, const std::string& member, std::string* error);
 
     bool EndTurn(const std::string& session, const std::string& member, const std::string& declaration_id,
