@@ -36,6 +36,17 @@ struct Atlas;
 using Cell = std::pair<int, int>;
 
 /// One thing a member's turn lets it do right now, as Afford reports it.
+struct SpeakOption
+{
+    std::string target;
+    std::string option_id;
+    std::string line;
+    std::uint64_t revision = 0;
+    bool is_prop = false;
+    bool available = false;
+    bool pending = false;
+};
+
 struct Declaration
 {
     std::string id;       // the selector a verb carries; empty when unavailable
@@ -44,6 +55,10 @@ struct Declaration
     bool available = false;
     std::string why;      // the engine's words when it is not
     std::string verb_name; // generated enum name, for diagnostic display
+    std::string ability_ref;
+    std::string ability_name;
+    int target_kind = 0;
+    std::vector<SpeakOption> speak_options;
 };
 
 /// What Afford said: which kind of time the member is in, and what it may do.
@@ -190,6 +205,10 @@ public:
 
     // Ends the member's turn; `next` is who acts after it. A driven turn in
     // between runs inside the call, and reaches the client through the record.
+    bool Activate(const std::string& session, const std::string& member, const std::string& declaration_id,
+                  const std::string& target, std::string* error);
+    bool Speak(const std::string& session, const std::string& member, const SpeakOption& option, std::string* error);
+
     bool Wait(const std::string& session, const std::string& member, std::string* error);
 
     bool EndTurn(const std::string& session, const std::string& member, const std::string& declaration_id,

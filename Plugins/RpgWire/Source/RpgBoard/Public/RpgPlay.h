@@ -8,6 +8,8 @@ RPGBOARD_API DECLARE_LOG_CATEGORY_EXTERN(LogRpgPlay, Log, All);
 
 class ARpgBoard;
 
+enum class ERpgVerbKind : uint8 { Attack, Activate, Speak, Commit };
+
 struct FRpgVerbButton
 {
     int32 Verb = 0;
@@ -15,6 +17,15 @@ struct FRpgVerbButton
     bool bEnabled = false;
     FString Reason;
     bool bCommit = false;
+    FString DeclarationId;
+    ERpgVerbKind Kind = ERpgVerbKind::Commit;
+    bool bNeedsTarget = false;
+};
+
+struct FRpgOptionButton
+{
+    FString Id, Label;
+    bool bEnabled = false;
 };
 
 struct FRpgPanelModel
@@ -26,6 +37,7 @@ struct FRpgPanelModel
     TMap<FString, int32> Standing;
     TArray<FString> Record;
     TArray<FString> Events;
+    TArray<FRpgOptionButton> Options;
 };
 
 struct RPGBOARD_API FRpgTarget
@@ -63,7 +75,9 @@ public:
     void ToggleFollow();
     void CancelSelection();
     void CancelOrLeave();
-    void PressVerb(int32 Verb);
+    void PressVerb(const FString& DeclarationId);
+    void PressOption(const FString& OptionId);
+    void DebugPressVerb(const FString& Label);
     void Leave();
     bool WhoseTurn(FString& Out) const;
     void ReportStatus() const;
@@ -87,7 +101,12 @@ private:
 #if WITH_DEV_AUTOMATION_TESTS
     friend class FRpgPanelAttackTest;
     friend class FRpgPanelStandingTest;
-    TFunction<void(int32, const FString&)> TestAct;
+    friend class FRpgPanelActivateOffersTest;
+    friend class FRpgPanelHelpTest;
+    friend class FRpgPanelSpeakTest;
+    friend class FRpgPanelRevisionTest;
+    friend class FRpgPanelPendingTest;
+    TFunction<void(const FAct&)> TestAct;
 #endif
     TFunction<void()> OnFirstJoin;
     bool bJoining = false;
@@ -95,6 +114,8 @@ private:
     bool bReady = false;
     bool bActing = false;
     int32 ArmedVerb = 0;
+    FString ArmedDeclaration, SpeakTarget;
+    void PublishPanel();
     void SetActingFromTurn();
     void ApplySightingPosition(const FString& Member, bool bHasPosition);
     friend class FRpgShadowSightingTest;

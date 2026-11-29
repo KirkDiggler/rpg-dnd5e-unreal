@@ -84,7 +84,30 @@ def bottom_third(image, rect):
     return rect is not None and in_frame(image, rect) and rect[1] >= image.height * 2 / 3
 
 
-def special(image, subjects, buttons, level, settled, bar, events, described, shown, waited, args):
+def warm_pixels(image, rect):
+    return sum(r >= 58 and r - b >= 24 and g >= b for r, g, b in pixels(image, rect))
+
+
+def hud_assets(frame, filename):
+    slots = set()
+    offered = {}
+    border = None
+    with open(filename, encoding='utf-8', errors='replace') as log:
+        for line in log:
+            if (shot := re.search(r'LogRpgPlay: Display: SHOT (.+)$', line.rstrip())) and Path(shot[1]).name == Path(frame).name:
+                return slots, offered, border
+            if slot := re.search(r'\bHUD skin (border|button) (/Game/\S+)', line):
+                slots.add(slot[1])
+            if 'LogRpgPlay: Display: AFFORD clock=' in line:
+                offered.clear()
+            if verb := re.search(r'\bAFFORD activate (.+) enabled=([01])', line):
+                offered[verb[1]] = verb[2] == '1'
+            if rect := re.search(r'\bPANEL skin-border ((?:-?\d+ ?){4}) box=1$', line.rstrip()):
+                border = tuple(map(int, rect[1].split()))
+    return set(), {}, None
+
+
+def special(image, subjects, buttons, level, settled, bar, events, described, shown, waited, args, hud):
     mode, name, *rest = args
     row = subjects.get('alice' if mode == 'camera' else name)
     floor = ((0x9E, 0xA3, 0xA8), (0xC9, 0xA6, 0x6B), (0x2D, 0x31, 0x38))
@@ -102,10 +125,22 @@ def special(image, subjects, buttons, level, settled, bar, events, described, sh
                     and abs((x0 + x1) / 2 - image.width / 2) <= 0.2 * image.width
                     and abs((y0 + y1) / 2 - image.height / 2) <= 0.2 * image.height)
         return colour == 'SHADOW' and count >= 20
+    skin, offered, border = hud
+    if mode == 'activate':
+        return bool(offered) and any(offered.values()) and all(
+            label in buttons and buttons[label][1] == enabled and bottom_third(image, buttons[label][0])
+            for label, enabled in offered.items()) and all(
+            special(image, subjects, buttons, level, settled, bar, events, described, shown, waited,
+                    ['panel', label], hud) for label, enabled in offered.items() if enabled)
+    if mode == 'skin':
+        return (skin == {'border', 'button'} and name in buttons and border is not None and border == bar
+                and events is not None and events[0][3] <= border[1] and in_frame(image, border)
+                and warm_pixels(image, border) >= 20 and warm_pixels(image, buttons[name][0]) >= 20)
     if mode == 'panel' and name in buttons:
         rect, enabled = buttons[name]
         return (enabled and bottom_third(image, bar) and bottom_third(image, rect)
-                and sum(near(pixel, (0x25, 0x74, 0xAD)) for pixel in pixels(image, rect)) >= 20)
+                and (warm_pixels(image, rect) >= 20 if 'button' in skin else
+                     sum(near(pixel, (0x25, 0x74, 0xAD)) for pixel in pixels(image, rect)) >= 20))
     if mode == 'events' and events and bar:
         rect, lines = events
         if not (2 <= lines <= 8 and in_frame(image, rect) and rect[3] <= bar[1]):
@@ -122,15 +157,52 @@ def special(image, subjects, buttons, level, settled, bar, events, described, sh
     return False
 
 
+def pointer_gate(log, action):
+    label = {'say': 'Say', 'help': 'Help', 'activate': 'Dodge'}[action]
+    events = [row.split('LogRpgPlay: Display: ', 1)[1].strip()
+              for row in Path(log).read_text(errors='replace').splitlines() if 'LogRpgPlay: Display: ' in row]
+    clicks = []
+    for phase in ('down', 'up'):
+        pattern = rf'^POINTER {phase} {label} enabled=([01]) x=(\S+) y=(\S+) why=(.*)$'
+        matches = [(i, re.match(pattern, row)) for i, row in enumerate(events) if re.match(pattern, row)]
+        if len(matches) != 1:
+            return False
+        clicks.append(matches[0])
+    (a, down), (b, up) = clicks
+    if a >= b or down.groups()[:3] != up.groups()[:3]:
+        return False
+    coords = tuple(map(float, down.groups()[1:3]))
+    rows = [re.match(rf'^PANEL {label} (\d+) (\d+) (\d+) (\d+) enabled=([01])$', row) for row in events[:a]]
+    rect = next((row for row in reversed(rows) if row), None)
+    if not rect:
+        return False
+    l, t, r, h = map(int, rect.groups()[:4])
+    if rect[5] != down[1] or abs((l+r)/2 - coords[0]) > 1 or abs((t+h)/2 - coords[1]) > 1:
+        return False
+    after = events[b+1:]
+    if action != 'help':
+        wanted = 'ARM say' if action == 'say' else 'VERB activate Dodge '
+        hits = [i for i, row in enumerate(events) if row.startswith(wanted)]
+        if down[1] != '1' or len(hits) != 1 or hits[0] <= b:
+            return False
+        return action == 'say' or (any(row.startswith('BEAT activated ') for row in after)
+                                    and not any(row.startswith('REFUSED activate ') for row in after))
+    boundary = next((i for i, row in enumerate(after) if row.startswith('POINTER down ')), len(after))
+    return down[1] == '0' and bool(down[4]) and down[4] == up[4] and not any(
+        row.startswith(('ARM ', 'VERB ', 'WORLD pointer ')) for row in events[a+1:b] + after[:boundary])
+
+
 def main():
+    if len(sys.argv) == 4 and sys.argv[1] == 'pointer':
+        return int(not pointer_gate(sys.argv[2], sys.argv[3]))
     if len(sys.argv) < 3:
-        print('usage: lookcheck.py <frame.png> <run-log> [camera LEVEL MOUNTED|shadow MEMBER|panel LABEL|events opening|walk|after-wait]', file=sys.stderr)
+        print('usage: lookcheck.py <frame.png> <run-log> [camera LEVEL MOUNTED|shadow MEMBER|panel LABEL|activate opening|skin LABEL|events opening|walk|after-wait]', file=sys.stderr)
         return 1
     subjects, members, *evidence = read_shot(*sys.argv[1:3])
     if len(sys.argv) > 3:
         try:
             with Image.open(sys.argv[1]) as frame:
-                ok = special(frame.convert('RGB'), subjects, *evidence, sys.argv[3:])
+                ok = special(frame.convert('RGB'), subjects, *evidence, sys.argv[3:], hud_assets(*sys.argv[1:3]))
         except OSError:
             ok = False
         print(f'{"PASS" if ok else "FAIL"} {sys.argv[3]} {sys.argv[4]}')

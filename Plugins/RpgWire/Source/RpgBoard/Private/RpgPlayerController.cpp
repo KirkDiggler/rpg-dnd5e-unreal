@@ -56,6 +56,10 @@ void ARpgPlayerController::Adopt(ARpgBoard* InBoard, URpgPlay* InPlay)
 
 void ARpgPlayerController::OnClick()
 {
+    const auto* Hud = Cast<ARpgHud>(GetHUD());
+    if (IsValid(Hud) && FSlateApplication::IsInitialized() &&
+        Hud->PointerIsOverPanel(FSlateApplication::Get().GetCursorPos())) return;
+    UE_LOG(LogRpgPlay, Display, TEXT("WORLD pointer click"));
     FVector Origin, Direction;
     if (DeprojectMousePositionToWorld(Origin, Direction)) ClickRay(Origin, Direction);
 }

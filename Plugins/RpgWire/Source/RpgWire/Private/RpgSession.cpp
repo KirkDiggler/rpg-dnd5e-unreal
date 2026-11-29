@@ -199,6 +199,27 @@ bool Session::StartGame(const std::string& character_id, std::string* session, s
     return true;
 }
 
+Declaration ReadDeclaration(const v1::Declaration& wire)
+{
+    Declaration out;
+    out.id = wire.id();
+    out.verb = static_cast<int>(wire.verb());
+    out.verb_name = v1::Verb_Name(wire.verb());
+    out.slot = static_cast<int>(wire.slot());
+    out.available = wire.available();
+    if (wire.has_why()) out.why = wire.why().text();
+    out.ability_ref = wire.ability().ref();
+    out.ability_name = wire.ability().name();
+    out.target_kind = static_cast<int>(wire.target_kind());
+    for (const auto& option : wire.speak_options())
+    {
+        if (!option.has_member_id() && !option.has_prop_id()) continue;
+        out.speak_options.push_back({option.has_prop_id() ? option.prop_id() : option.member_id(),
+            option.option_id(), option.line(), option.revision(), option.has_prop_id(), option.available(), option.pending()});
+    }
+    return out;
+}
+
 bool Session::Afford(const std::string& session, const std::string& member, Afforded* out, std::string* error)
 {
     std::unique_ptr<v1::SessionService::Stub> stub = v1::SessionService::NewStub(channel_);
@@ -216,14 +237,7 @@ bool Session::Afford(const std::string& session, const std::string& member, Affo
     out->declarations.clear();
     for (const v1::Declaration& declaration : response.declarations())
     {
-        Declaration entry;
-        entry.verb = static_cast<int>(declaration.verb());
-        entry.verb_name = v1::Verb_Name(declaration.verb());
-        entry.slot = static_cast<int>(declaration.slot());
-        entry.available = declaration.available();
-        entry.id = declaration.id();
-        entry.why = declaration.has_why() ? declaration.why().text() : std::string();
-        out->declarations.push_back(entry);
+        out->declarations.push_back(ReadDeclaration(declaration));
     }
     return true;
 }
@@ -286,6 +300,37 @@ bool Session::Attack(const std::string& session, const std::string& attacker, co
     out->critical = response.critical();
     out->damage = response.damage();
     return true;
+}
+
+bool Session::Activate(const std::string& session, const std::string& member, const std::string& declaration_id,
+                       const std::string& target, std::string* error)
+{
+    auto stub = v1::SessionService::NewStub(channel_);
+    v1::ActivateRequest request;
+    request.set_session(session);
+    request.set_member(member);
+    request.set_declaration_id(declaration_id);
+    if (!target.empty()) request.set_target(target);
+    v1::ActivateResponse response;
+    auto context = Context();
+    const auto status = stub->Activate(context.get(), request, &response);
+    return status.ok() || Refused(status, "Activate", error);
+}
+
+bool Session::Speak(const std::string& session, const std::string& member, const SpeakOption& option, std::string* error)
+{
+    auto stub = v1::SessionService::NewStub(channel_);
+    v1::SpeakRequest request;
+    request.set_session(session);
+    request.set_member(member);
+    if (option.is_prop) request.set_prop_id(option.target);
+    else request.set_member_id(option.target);
+    request.set_option_id(option.option_id);
+    request.set_revision(option.revision);
+    v1::SpeakResponse response;
+    auto context = Context();
+    const auto status = stub->Speak(context.get(), request, &response);
+    return status.ok() || Refused(status, "Speak", error);
 }
 
 bool Session::Wait(const std::string& session, const std::string& member, std::string* error)

@@ -5,6 +5,32 @@
 #include "dnd5e/api/session/v1alpha1/types.pb.h"
 #include "dnd5e/api/session/v1alpha2/act.pb.h"
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FRpgReadDeclarationTest, "RpgWire.Read.ReadDeclarationCarriesAbilityTargetAndSpeakOptions", EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FRpgReadDeclarationTest::RunTest(const FString& Parameters)
+{
+    namespace v1 = dnd5e::api::session::v1alpha1;
+    v1::Declaration Input;
+    Input.mutable_ability()->set_ref("test:ability:help");
+    Input.mutable_ability()->set_name("Help");
+    Input.set_target_kind(v1::TARGET_KIND_MEMBER);
+    auto* Option = Input.add_speak_options();
+    Option->set_prop_id("altar");
+    Option->set_option_id("ask");
+    Option->set_line("Who built this?");
+    Option->set_revision(4294967297ULL);
+    Option->set_pending(true);
+    Option->set_available(true);
+    const auto Row = rpgwire::ReadDeclaration(Input);
+    TestTrue(TEXT("authored ability"), Row.ability_ref == "test:ability:help" && Row.ability_name == "Help");
+    TestTrue(TEXT("target kind"), Row.target_kind == v1::TARGET_KIND_MEMBER);
+    if (!TestTrue(TEXT("option carried"), Row.speak_options.size() == 1)) return false;
+    const auto& Read = Row.speak_options.front();
+    TestTrue(TEXT("target, selector, line and revision preserved"), Read.target == "altar" && Read.is_prop &&
+        Read.option_id == "ask" && Read.line == "Who built this?" && Read.revision == 4294967297ULL);
+    TestTrue(TEXT("pending is independent of availability"), Read.pending && Read.available);
+    return !HasAnyErrors();
+}
+
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FRpgReadMemberTest, "RpgWire.Read.AMembersEveryFieldComesFromTheWire", EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
 bool FRpgReadMemberTest::RunTest(const FString& Parameters)
 {

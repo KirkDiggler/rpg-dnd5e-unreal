@@ -2,6 +2,11 @@
 
 #include "Brushes/SlateColorBrush.h"
 #include "Engine/Canvas.h"
+#include "Layout/WidgetPath.h"
+#include "Engine/Font.h"
+#include "Engine/Texture2D.h"
+#include "Misc/Paths.h"
+#include "RpgManifest.h"
 #include "Engine/Engine.h"
 #include "Engine/GameViewportClient.h"
 #include "Engine/World.h"
@@ -12,12 +17,14 @@
 #include "RpgPlay.h"
 #include "Styling/CoreStyle.h"
 #include "Widgets/Input/SButton.h"
+#include "Widgets/IToolTip.h"
 #include "Widgets/Input/SComboBox.h"
 #include "Widgets/Input/SEditableTextBox.h"
 #include "Widgets/Input/SNumericEntryBox.h"
 #include "Widgets/Layout/SBorder.h"
 #include "Widgets/Layout/SBox.h"
 #include "Widgets/Layout/SScrollBox.h"
+#include "Widgets/Layout/SScaleBox.h"
 #include "Widgets/SBoxPanel.h"
 #include "Widgets/SOverlay.h"
 #include "Widgets/SWindow.h"
@@ -45,6 +52,7 @@ namespace
         return Max.X > Min.X && Max.Y > Min.Y ? FBox2D(Min, Max) : FBox2D(ForceInit);
     }
 
+    const FSlateBrush NoBrush = [] { FSlateBrush Out; Out.DrawAs = ESlateBrushDrawType::NoDrawType; return Out; }();
     const FSlateColorBrush PanelBrush(FLinearColor(0.025f, 0.03f, 0.04f, 0.95f));
     const FButtonStyle& VerbStyle()
     {
@@ -58,7 +66,11 @@ namespace
     }
 }
 
-void ARpgHud::SetStatus(const FString& Line) { Status = Line; }
+void ARpgHud::SetStatus(const FString& Line)
+{
+    Status = Line;
+    if (StatusText) StatusText->SetText(FText::FromString(Status));
+}
 void ARpgHud::SetPlay(URpgPlay* InPlay) { Play = InPlay; }
 
 void ARpgHud::SetPanel(const FRpgPanelModel& Model)
@@ -77,22 +89,73 @@ void ARpgHud::SelectDebug(bool bDebug)
     if (Panel) RebuildWidgets(*Panel);
 }
 
+void ARpgHud::LoadSkin()
+{
+    if (bSkinAttempted) return;
+    bSkinAttempted = true;
+    const auto Manifest = FRpgManifest::Load(FPaths::ProjectConfigDir() / TEXT("RpgGameAssetsManifest.json"));
+    const FString Border = Manifest.TexturePath(RpgLook::kHudBorderTexture);
+    const FString Button = Manifest.TexturePath(RpgLook::kHudPlaqueTexture);
+    const FString Font = Manifest.FontPath(RpgLook::kHudLabelFont);
+    if (!Border.IsEmpty()) BorderTexture = LoadObject<UTexture2D>(nullptr, *Border);
+    if (!Button.IsEmpty()) ButtonTexture = LoadObject<UTexture2D>(nullptr, *Button);
+    if (!Font.IsEmpty()) LabelFont = LoadObject<UFont>(nullptr, *Font);
+    const auto Brush = [](UTexture2D* Texture)
+    {
+        FSlateBrush Out;
+        Out.DrawAs = ESlateBrushDrawType::Image;
+        Out.SetResourceObject(Texture);
+        Out.ImageSize = FVector2D(Texture->GetSizeX(), Texture->GetSizeY());
+        return Out;
+    };
+    if (BorderTexture)
+    {
+        SkinBorder = Brush(BorderTexture);
+        SkinBorder.DrawAs = ESlateBrushDrawType::Box;
+        SkinBorder.Margin = FMargin(RpgLook::kHudFrameMargin);
+
+        UE_LOG(LogRpgPlay, Display, TEXT("HUD skin border %s"), *Border);
+    }
+    if (ButtonTexture)
+    {
+        const FSlateBrush Normal = Brush(ButtonTexture);
+        FSlateBrush Disabled = Normal;
+        Disabled.TintColor = FSlateColor(FLinearColor(0.35f, 0.35f, 0.35f));
+        SkinButtons = FButtonStyle(VerbStyle()).SetNormal(Normal).SetHovered(Normal).SetPressed(Normal).SetDisabled(Disabled);
+        UE_LOG(LogRpgPlay, Display, TEXT("HUD skin button %s"), *Button);
+    }
+    if (LabelFont) UE_LOG(LogRpgPlay, Display, TEXT("HUD font %s"), *Font);
+}
+
 void ARpgHud::RebuildWidgets(const FRpgPanelModel& Model)
 {
+    LoadSkin();
     if (!Root) Root = SNew(SOverlay).Visibility(EVisibility::SelfHitTestInvisible);
-    if (!Rows) Root->AddSlot().HAlign(HAlign_Fill).VAlign(VAlign_Bottom).Padding(12.f)
-        [SNew(SBorder).BorderImage(&PanelBrush).Padding(10.f)[SAssignNew(Rows, SVerticalBox)]];
-    const float Scale = FMath::Max(RpgLook::kHudMinScale, FSlateApplication::Get().GetApplicationScale());
+    FVector2D Viewport(RpgLook::kHudReferenceWidth, RpgLook::kHudReferenceHeight);
+    if (GEngine && GEngine->GameViewport)
+    {
+        FVector2D Actual;
+        GEngine->GameViewport->GetViewportSize(Actual);
+        if (Actual.X > 0 && Actual.Y > 0) Viewport = Actual;
+    }
+    const auto Window = GEngine && GEngine->GameViewport ? GEngine->GameViewport->GetWindow() : nullptr;
+    const float Dpi = FMath::Max(0.5f, FSlateApplication::Get().GetApplicationScale() *
+        (Window ? Window->GetDPIScaleFactor() : 1.f));
+    const float Scale = FMath::Clamp(float(Viewport.Y / RpgLook::kHudReferenceHeight) / Dpi, RpgLook::kHudMinScale, RpgLook::kHudMaxScale);
+    if (!Rows) Root->AddSlot().HAlign(HAlign_Fill).VAlign(VAlign_Bottom).Padding(10.f * Scale)
+        [SAssignNew(Rows, SVerticalBox)];
     FSlateFontInfo Font = FCoreStyle::Get().GetWidgetStyle<FTextBlockStyle>("NormalText").Font;
-    Font.Size *= Scale;
+    Font.Size *= Scale * RpgLook::kHudLabelScale;
+    if (LabelFont) Font = FSlateFontInfo(LabelFont, Font.Size);
+    const auto* ButtonStyle = ButtonTexture ? &SkinButtons : &VerbStyle();
     UE_LOG(LogRpgPlay, Display, TEXT("PANEL scale=%.2f"), Scale);
-    Rows->ClearChildren();
+    if (EventFrame) Rows->RemoveSlot(EventFrame.ToSharedRef());
     Buttons.Reset();
     DebugTab.Reset();
     bRecordVisible = ShowRecord();
     if (!bRecordVisible) bDebugSelected = false;
 
-    Rows->AddSlot().AutoHeight().Padding(0.f, 0.f, 0.f, 5.f)[SAssignNew(EventFrame, SVerticalBox)];
+    Rows->InsertSlot(0).AutoHeight().Padding(0.f, 0.f, 0.f, 5.f * Scale)[SAssignNew(EventFrame, SVerticalBox)];
     if (bRecordVisible)
     {
         EventFrame->AddSlot().AutoHeight()
@@ -107,7 +170,7 @@ void ARpgHud::RebuildWidgets(const FRpgPanelModel& Model)
         ];
     }
     EventFrame->AddSlot().AutoHeight()
-    [SNew(SBox).MaxDesiredHeight(150.f)[SAssignNew(EventList, SScrollBox)]];
+    [SNew(SBox).MaxDesiredHeight(150.f * Scale)[SAssignNew(EventList, SScrollBox)]];
     const auto& Lines = bDebugSelected ? Model.Record : Model.Events;
     const int32 Start = bDebugSelected ? 0 : FMath::Max(0, Lines.Num() - 8);
     VisibleEvents = bDebugSelected ? 0 : Lines.Num() - Start;
@@ -118,37 +181,96 @@ void ARpgHud::RebuildWidgets(const FRpgPanelModel& Model)
     }
     EventList->ScrollToEnd();
 
-    Rows->AddSlot().AutoHeight()[SAssignNew(Bar, SHorizontalBox)];
+    if (!Bar)
+    {
+        Rows->AddSlot().AutoHeight()[SAssignNew(BarLayer, SOverlay)];
+        BarLayer->AddSlot().HAlign(HAlign_Fill).VAlign(VAlign_Fill)
+            [SAssignNew(PanelBorder, SBorder).Visibility(EVisibility::HitTestInvisible)
+                .BorderImage(BorderTexture ? &SkinBorder : &PanelBrush).Padding(0.f)];
+        BarLayer->AddSlot().HAlign(HAlign_Fill).VAlign(VAlign_Fill)
+            [SNew(SBorder).BorderImage(&NoBrush).Padding(0.f)
+                .OnMouseButtonDown_Lambda([](const FGeometry&, const FPointerEvent& Event) {
+                    return Event.GetEffectingButton() == EKeys::LeftMouseButton ? FReply::Handled() : FReply::Unhandled();
+                })[SAssignNew(Bar, SHorizontalBox)]];
+        Bar->AddSlot().FillWidth(1.f).VAlign(VAlign_Center).Padding(10.f * Scale, 0.f)
+        [
+            SNew(SVerticalBox)
+            + SVerticalBox::Slot().AutoHeight()[SAssignNew(StatusText, STextBlock).AutoWrapText(true)]
+            + SVerticalBox::Slot().AutoHeight()[SNew(SBox).MaxDesiredHeight(72.f * Scale)
+                [SNew(SScrollBox) + SScrollBox::Slot()[SAssignNew(MembersText, STextBlock).AutoWrapText(true)]]]
+        ];
+        Bar->AddSlot().AutoWidth().VAlign(VAlign_Center)[SAssignNew(ActionColumn, SVerticalBox)];
+        ActionColumn->AddSlot().AutoHeight().HAlign(HAlign_Center)[SAssignNew(VerbBox, SHorizontalBox)];
+        ActionColumn->AddSlot().AutoHeight().HAlign(HAlign_Center)[SAssignNew(OptionBox, SVerticalBox)];
+        Bar->AddSlot().FillWidth(1.f).HAlign(HAlign_Right).VAlign(VAlign_Center)[SAssignNew(CommitBox, SHorizontalBox)];
+    }
+    StatusText->SetFont(Font);
+    StatusText->SetText(FText::FromString(Status));
     TArray<FString> Members;
     Model.Standing.GetKeys(Members);
     Members.Sort();
     for (FString& Member : Members) Member += Model.Standing.FindRef(Member) == 2 ? TEXT(": downed") : TEXT(": up");
-    Bar->AddSlot().FillWidth(1.f).VAlign(VAlign_Center).Padding(0.f, 0.f, 8.f, 0.f)
-    [
-        SNew(SVerticalBox)
-        + SVerticalBox::Slot().AutoHeight()[SNew(STextBlock).Font(Font).Text(FText::FromString(Status)).AutoWrapText(true)]
-        + SVerticalBox::Slot().AutoHeight()
-        [SNew(SBox).MaxDesiredHeight(72.f)
-            [SNew(SScrollBox) + SScrollBox::Slot()
-                [SNew(STextBlock).Font(Font).Text(FText::FromString(FString::Join(Members, TEXT(" · ")))).AutoWrapText(true)]]]
-    ];
-    const auto Centre = SNew(SHorizontalBox);
-    Bar->AddSlot().FillWidth(1.f).HAlign(HAlign_Center).VAlign(VAlign_Center)[Centre];
+    MembersText->SetFont(Font);
+    MembersText->SetText(FText::FromString(FString::Join(Members, TEXT(" · "))));
+    const float Count = FMath::Max(1, Model.Verbs.Num());
+    const float PlaqueWidth = ButtonTexture ? FMath::Min(float(ButtonTexture->GetSizeX()), float(Viewport.X / Dpi * RpgLook::kHudPlaqueWidthFraction) / Count) : 0.f;
+    const float PlaqueHeight = ButtonTexture ? PlaqueWidth * ButtonTexture->GetSizeY() / ButtonTexture->GetSizeX() : 0.f;
+    TSet<FString> Wanted;
+    const auto Reconcile = [&](const FString& Key, const FString& Id, const FString& Label, bool bEnabled,
+                               const FString& Reason, bool bCommit, bool bOption)
+    {
+        Wanted.Add(Key);
+        auto& Row = ActionWidgets.FindOrAdd(Key);
+        if (!Row.Button)
+        {
+            Row.Button = SNew(SButton).ButtonStyle(ButtonStyle).IsFocusable(false)
+                .ContentPadding(ButtonTexture ? FMargin(5.f * Scale, 0.f) : FMargin(RpgLook::kHudButtonPaddingX * Scale, RpgLook::kHudButtonPaddingY * Scale))
+                .OnClicked_Lambda([Owner = TWeakObjectPtr<ARpgHud>(this), Key, bOption]
+                {
+                    if (auto* Hud = Owner.Get())
+                        if (const auto* Current = Hud->ActionWidgets.Find(Key))
+                            if (auto* Target = Hud->Play.Get())
+                            {
+                                const FString CurrentId = Current->Id;
+                                if (bOption) Target->PressOption(CurrentId); else Target->PressVerb(CurrentId);
+                            }
+                    return FReply::Handled();
+                })[SAssignNew(Row.Plaque, SBox)
+                    [SNew(SScaleBox).Stretch(EStretch::ScaleToFit).StretchDirection(EStretchDirection::DownOnly)
+                        [SAssignNew(Row.Text, STextBlock).ColorAndOpacity(FLinearColor::White)]]];
+            if (bOption) OptionBox->AddSlot().AutoHeight()[Row.Button.ToSharedRef()];
+            else (bCommit ? CommitBox : VerbBox)->AddSlot().AutoWidth().Padding(2.f, 0.f)[Row.Button.ToSharedRef()];
+        }
+        if (ButtonTexture)
+        {
+            Row.Plaque->SetWidthOverride(FMath::Max(1.f, (bOption ? PlaqueWidth * 2.f : PlaqueWidth) - 10.f * Scale));
+            Row.Plaque->SetHeightOverride(PlaqueHeight);
+        }
+        Row.Id = Id;
+        Row.Text->SetFont(Font);
+        Row.Text->SetText(FText::FromString(Label));
+        Row.Button->SetEnabled(bEnabled);
+        Row.Button->SetToolTipText(FText::FromString(Reason));
+        Buttons.Emplace(Label, Row.Button);
+    };
     for (const auto& Verb : Model.Verbs)
     {
-        const auto Button = SNew(SButton).ButtonStyle(&VerbStyle()).IsEnabled(Verb.bEnabled).IsFocusable(false)
-            .ToolTipText(FText::FromString(Verb.Reason)).ContentPadding(FMargin(RpgLook::kHudButtonPaddingX * Scale, RpgLook::kHudButtonPaddingY * Scale))
-            .OnClicked_Lambda([Weak = Play, Id = Verb.Verb]
-            {
-                if (auto* Target = Weak.Get()) Target->PressVerb(Id);
-                return FReply::Handled();
-            })
-            [SNew(STextBlock).Font(Font).Text(FText::FromString(Verb.Label)).ColorAndOpacity(FLinearColor::White)];
-        // The panel model already chooses exactly one of these two commit actions.
-        if (Verb.bCommit)
-            Bar->AddSlot().FillWidth(1.f).HAlign(HAlign_Right).VAlign(VAlign_Center)[Button];
-        else Centre->AddSlot().AutoWidth().Padding(2.f, 0.f)[Button];
-        Buttons.Emplace(Verb.Label, Button);
+        const FString Key = FString::Printf(TEXT("verb:%d:%s"), Verb.Verb, *Verb.DeclarationId);
+        Reconcile(Key, Verb.DeclarationId, Verb.Label, Verb.bEnabled, Verb.Reason, Verb.bCommit, false);
+    }
+    for (const auto& Option : Model.Options)
+        Reconcile(TEXT("option:") + Option.Id, Option.Id, Option.Label, Option.bEnabled, {}, false, true);
+    for (auto It = ActionWidgets.CreateIterator(); It; ++It)
+    {
+        if (Wanted.Contains(It.Key())) continue;
+        const auto Widget = It.Value().Button.ToSharedRef();
+        if (It.Key().StartsWith(TEXT("option:"))) OptionBox->RemoveSlot(Widget);
+        else
+        {
+            VerbBox->RemoveSlot(Widget);
+            CommitBox->RemoveSlot(Widget);
+        }
+        It.RemoveCurrent();
     }
     bNeedsRects = true;
 }
@@ -161,6 +283,39 @@ bool ARpgHud::PointerIsOverPanel(const FVector2D& ScreenPos) const
         return Area.bIsValid && Area.IsInsideOrOn(ScreenPos);
     };
     return Root && ((Bar && Contains(*Bar)) || (EventList && Contains(*EventList)));
+}
+
+static bool SendPanelPointer(const TSharedRef<SWindow>& Window, const FVector2D& Centre, bool bDown)
+{
+    auto& Slate = FSlateApplication::Get();
+    const FVector2D Prior = Slate.GetCursorPos();
+    const FPointerEvent Motion(0, Centre, Prior, Slate.GetPressedMouseButtons(), FKey(), 0.f, Slate.GetModifierKeys());
+    Slate.ProcessMouseMoveEvent(Motion);
+    TSet<FKey> Pressed = Slate.GetPressedMouseButtons();
+    if (bDown) Pressed.Add(EKeys::LeftMouseButton); else Pressed.Remove(EKeys::LeftMouseButton);
+    const FPointerEvent Event(0, Centre, Centre, Pressed, EKeys::LeftMouseButton, 0.f, Slate.GetModifierKeys());
+    return bDown ? Slate.ProcessMouseButtonDownEvent(Window->GetNativeWindow(), Event) : Slate.ProcessMouseButtonUpEvent(Event);
+}
+
+void ARpgHud::DebugPointer(const FString& Label, bool bDown)
+{
+    if (Label == TEXT("refresh") && Panel) { RebuildWidgets(*Panel); return; }
+    if (!GEngine || !GEngine->GameViewport) return;
+    const auto Window = GEngine->GameViewport->GetWindow();
+    if (!Window) return;
+    const auto* Entry = Buttons.FindByPredicate([&](const auto& Pair) { return Pair.Key.Equals(Label, ESearchCase::IgnoreCase); });
+    if (!Entry) return;
+    const auto Area = PanelArea(*Entry->Value);
+    if (!Area.bIsValid) return;
+    FString Reason;
+    if (Panel && Entry->Value->GetToolTip() && !Entry->Value->GetToolTip()->IsEmpty())
+        if (const auto* Row = Panel->Verbs.FindByPredicate([&](const auto& Verb) { return Verb.Label == Entry->Key; }))
+            Reason = Row->Reason;
+    const auto Origin = Window->GetPositionInScreen();
+    const auto Centre = Area.GetCenter() - Origin;
+    UE_LOG(LogRpgPlay, Display, TEXT("POINTER %s %s enabled=%d x=%.1f y=%.1f why=%s"), bDown ? TEXT("down") : TEXT("up"),
+        *Entry->Key, int32(Entry->Value->IsEnabled()), Centre.X, Centre.Y, *Reason);
+    SendPanelPointer(Window.ToSharedRef(), Area.GetCenter(), bDown);
 }
 
 void ARpgHud::LogPanelRects() const
@@ -197,6 +352,16 @@ void ARpgHud::LogPanelRects() const
         }
     }
     if (Bar) LogArea(*Bar, false, 0);
+    if (PanelBorder && BorderTexture)
+    {
+        const auto Area = PanelArea(*PanelBorder);
+        if (Area.bIsValid)
+        {
+            const FVector2D A = Area.Min - Origin, B = Area.Max - Origin;
+            UE_LOG(LogRpgPlay, Display, TEXT("PANEL skin-border %d %d %d %d box=%d"),
+                FMath::RoundToInt32(A.X), FMath::RoundToInt32(A.Y), FMath::RoundToInt32(B.X), FMath::RoundToInt32(B.Y), int32(SkinBorder.DrawAs == ESlateBrushDrawType::Box));
+        }
+    }
     if (EventList) LogArea(*EventList, true, VisibleEvents);
     for (const auto& Entry : Buttons)
     {
@@ -230,7 +395,16 @@ void ARpgHud::EndPlay(const EEndPlayReason::Type Reason)
     if (Root && GEngine && GEngine->GameViewport) GEngine->GameViewport->RemoveViewportWidgetContent(Root.ToSharedRef());
     ClearLobby();
     Root.Reset();
+    PanelBorder.Reset();
+    BarLayer.Reset();
     Rows.Reset();
+    ActionWidgets.Empty();
+    VerbBox.Reset();
+    OptionBox.Reset();
+    CommitBox.Reset();
+    ActionColumn.Reset();
+    StatusText.Reset();
+    MembersText.Reset();
     EventFrame.Reset();
     EventList.Reset();
     Bar.Reset();
@@ -256,6 +430,96 @@ bool FRpgRecordHiddenTest::RunTest(const FString& Parameters)
     IMPLEMENT_SIMPLE_AUTOMATION_TEST(Class, "RpgClient.RpgBoard.Panel." Name, \
         EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
 
+namespace
+{
+    struct FPointerTestWindow
+    {
+        IConsoleVariable* HeadlessDrawing = IConsoleManager::Get().FindConsoleVariable(TEXT("Slate.SkipWidgetDrawingInHeadlessMode"));
+        int32 Previous = HeadlessDrawing->GetInt();
+        TSharedRef<SWindow> Window;
+        explicit FPointerTestWindow(const TSharedRef<SWidget>& Content)
+            : Window(SNew(SWindow).ClientSize(FVector2D(1280, 720))[Content])
+        {
+            HeadlessDrawing->Set(0);
+            auto& Slate = FSlateApplication::Get();
+            Slate.AddWindow(Window);
+            if (!FApp::CanEverRender())
+            {
+                Window->SetCachedScreenPosition(FVector2D(24, 24));
+                Window->SetCachedSize(FVector2D(1280, 720));
+            }
+            Slate.ForceRedrawWindow(Window);
+            Slate.ForceRedrawWindow(Window);
+        }
+        ~FPointerTestWindow()
+        {
+            FSlateApplication::Get().RequestDestroyWindow(Window);
+            HeadlessDrawing->Set(Previous);
+        }
+    };
+}
+
+RPG_HUD_TEST(FPersistentButtonsTest, "ButtonsSurviveARebuild")
+bool FPersistentButtonsTest::RunTest(const FString& Parameters)
+{
+    UWorld* World = UWorld::CreateWorld(EWorldType::Game, false);
+    auto* Hud = World->SpawnActor<ARpgHud>();
+    Hud->bSkinAttempted = true; // The hit grid is tested even without licensed content.
+    FRpgPanelModel Model;
+    Model.Verbs.Add({4, TEXT("Dodge"), true, {}, false, TEXT("dodge"), ERpgVerbKind::Activate});
+    Hud->RebuildWidgets(Model);
+    int32 Clicks = 0;
+    const auto Button = Hud->Buttons[0].Value;
+    Button->SetOnClicked(FOnClicked::CreateLambda([&] { ++Clicks; return FReply::Handled(); }));
+    const FPointerTestWindow Host(Hud->Root.ToSharedRef());
+    auto& Slate = FSlateApplication::Get();
+    const auto Window = Host.Window;
+    const auto Area = PanelArea(*Button);
+    TestTrue(TEXT("valid button rect"), Area.bIsValid);
+    if (Area.bIsValid)
+    {
+        SendPanelPointer(Window, Area.GetCenter(), true);
+        TestTrue(TEXT("pointer down reached the original button"), Button->IsPressed());
+        Hud->SetStatus(TEXT("engine status changed"));
+        Hud->RebuildWidgets(Model);
+        Slate.ForceRedrawWindow(Window);
+        SendPanelPointer(Window, Area.GetCenter(), false);
+        TestTrue(TEXT("button identity survives status update"), Hud->Buttons[0].Value == Button);
+        TestEqual(TEXT("press through refresh clicks once"), Clicks, 1);
+    }
+    World->DestroyWorld(false);
+    return !HasAnyErrors();
+}
+
+RPG_HUD_TEST(FFrameHitTest, "FrameDoesNotCoverButtons")
+bool FFrameHitTest::RunTest(const FString& Parameters)
+{
+    UWorld* World = UWorld::CreateWorld(EWorldType::Game, false);
+    auto* Hud = World->SpawnActor<ARpgHud>();
+    Hud->bSkinAttempted = true; // The hit grid is tested even without licensed content.
+    FRpgPanelModel Model;
+    Model.Verbs = {{4, TEXT("Dodge"), true, {}, false, TEXT("dodge"), ERpgVerbKind::Activate},
+                   {10, TEXT("Say"), true, {}, false, TEXT("say"), ERpgVerbKind::Speak},
+                   {4, TEXT("Help"), false, TEXT("no target"), false, TEXT("help"), ERpgVerbKind::Activate}};
+    Hud->RebuildWidgets(Model);
+    const FPointerTestWindow Host(Hud->Root.ToSharedRef());
+    auto& Slate = FSlateApplication::Get();
+    const auto Window = Host.Window;
+    for (const auto& Pair : Hud->Buttons)
+    {
+        const auto Area = PanelArea(*Pair.Value);
+        const auto Hit = Slate.LocateWindowUnderMouse(Area.GetCenter(), {Window}, true);
+        bool bHit = false;
+        FString Widgets;
+        for (int32 Index = 0; Index < Hit.Widgets.Num(); ++Index) Widgets += TEXT(" ") + Hit.Widgets[Index].Widget->GetTypeAsString();
+        if (!Hit.IsValid()) Widgets = TEXT("no hit path");
+        for (int32 Index = 0; Index < Hit.Widgets.Num(); ++Index) bHit |= &Hit.Widgets[Index].Widget.Get() == Pair.Value.Get();
+        TestTrue(*FString::Printf(TEXT("centre hits %s, not the frame (%s at %s)"), *Pair.Key, *Widgets, *Area.GetCenter().ToString()), Area.bIsValid && bHit);
+    }
+    World->DestroyWorld(false);
+    return !HasAnyErrors();
+}
+
 RPG_HUD_TEST(FBarBottomTest, "BarIsAnchoredToTheBottom")
 bool FBarBottomTest::RunTest(const FString& Parameters)
 {
@@ -266,7 +530,7 @@ bool FBarBottomTest::RunTest(const FString& Parameters)
     TestTrue(TEXT("bar parent anchored bottom"), Slot.GetVerticalAlignment() == VAlign_Bottom);
     const auto* Children = Hud->Rows->GetChildren();
     TestTrue(TEXT("log comes before bar"), Children->Num() == 2 &&
-        &Children->GetChildAt(0).Get() == Hud->EventFrame.Get() && &Children->GetChildAt(1).Get() == Hud->Bar.Get());
+        &Children->GetChildAt(0).Get() == Hud->EventFrame.Get() && &Children->GetChildAt(1).Get() == Hud->BarLayer.Get());
     World->DestroyWorld(false);
     return !HasAnyErrors();
 }
@@ -302,7 +566,8 @@ bool FCommitRightTest::RunTest(const FString& Parameters)
         Hud->RebuildWidgets(Model);
         auto* Children = Hud->Bar->GetChildren();
         TestTrue(TEXT("commit button is last in the bar"), Children->Num() == 3 &&
-            &Children->GetChildAt(2).Get() == Hud->Buttons.Last().Value.Get() && Hud->Buttons.Last().Key == Commit.Label);
+            &Children->GetChildAt(2).Get() == Hud->CommitBox.Get() && Hud->CommitBox->GetChildren()->Num() == 1 &&
+            &Hud->CommitBox->GetChildren()->GetChildAt(0).Get() == Hud->Buttons.Last().Value.Get() && Hud->Buttons.Last().Key == Commit.Label);
     }
     World->DestroyWorld(false);
     return !HasAnyErrors();
