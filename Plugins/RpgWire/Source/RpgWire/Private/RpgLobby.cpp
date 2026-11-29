@@ -1,5 +1,6 @@
 #include "RpgLobby.h"
 #include "RpgRead.h"
+#include "RpgRestartFlow.h"
 #include "RpgLog.h"
 
 #include <algorithm>
@@ -318,6 +319,37 @@ bool Lobby::StartEncounter(const std::string& id, const std::string& dungeon, st
     if (!LOBBY_CALL(StartEncounter)) return false;
     encounter = res.encounter_id();
     return true;
+}
+bool Lobby::Active(std::string& lobby, std::string& encounter, std::string& error)
+{
+    lpb::GetMyActiveLobbyRequest req; lpb::GetMyActiveLobbyResponse res;
+    if (!LOBBY_CALL(GetMyActiveLobby)) return false;
+    lobby = res.lobby_id(); encounter = res.encounter_id(); return true;
+}
+bool Lobby::Solo(const std::string& lobby, const std::string& character, std::string& error)
+{
+    // GetMyActiveLobby identifies the room, not its host or its members. Read
+    // the first authoritative roster; disconnected members still count.
+    lpb::StreamLobbyRequest req; req.set_lobby_id(lobby);
+    auto ctx = Context(); auto stub = lpb::LobbyService::NewStub(channel_);
+    auto stream = stub->StreamLobby(ctx.get(),req); lpb::LobbyEvent event;
+    if (!stream->Read(&event)) { error = "Could not verify the solo lobby: " + stream->Finish().error_message(); return false; }
+    ctx->TryCancel(); (void)stream->Finish();
+    if (event.has_snapshot() && event.snapshot().members_size() == 1)
+    {
+        const auto& m = event.snapshot().members(0);
+        if (m.is_host() && m.player_id() == options_.player_id && m.character_id() == character) return true;
+    }
+    error = "Restart is only available to the solo host"; return false;
+}
+bool Lobby::Abandon(const std::string& lobby, std::string& error)
+{
+    lpb::AbandonEncounterRequest req; lpb::AbandonEncounterResponse res;
+    req.set_lobby_id(lobby); return LOBBY_CALL(AbandonEncounter);
+}
+bool Lobby::Restart(RestartTicket& ticket, std::string& next, std::string& error)
+{
+    return AdvanceRestart(*this,ticket,next,error);
 }
 bool Lobby::ListDungeons(std::vector<Dungeon>& out, std::string& error)
 {

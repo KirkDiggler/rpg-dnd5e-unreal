@@ -1,0 +1,59 @@
+#pragma once
+#include "RpgLobby.h"
+
+namespace rpgwire
+{
+// Runs off the game thread; on failure the caller retains the checkpoint. Each
+// retry reads both the lobby and the character seat before deciding what is safe.
+template<class Transport>
+bool AdvanceRestart(Transport& host, RestartTicket& t, std::string& next, std::string& error)
+{
+    next.clear(); error.clear();
+    auto stop = [&](const char* why) { error = why; return false; };
+    std::string room, run, seat;
+    if (t.original_lobby.empty() || t.original.empty() || t.dungeon.empty() || t.character.empty())
+        return stop("Missing original run details");
+    auto refresh = [&] { return host.Active(room,run,error) && host.GetSeat(t.character,seat,error); };
+    if (!refresh()) return false;
+    if (!t.abandoned)
+    {
+        if (room == t.original_lobby && run == t.original && seat == run)
+        {
+            if (!host.Solo(room,t.character,error)) return false;
+            t.abandon_sent = true;
+            if (!host.Abandon(t.original_lobby,error)) return false;
+            t.abandoned = true;
+            if (!refresh()) return false;
+        }
+        else if (t.abandon_sent && room.empty() && seat.empty()) t.abandoned = true;
+        else return stop("The active seat changed; no run was abandoned");
+    }
+    if (t.create_sent && !room.empty() && room == t.replacement_lobby && !run.empty() && run == seat && run != t.original)
+    {
+        next = run; return true; // Start reply lost, but this exact replacement is seated
+    }
+    if (!seat.empty() || !run.empty()) return stop("Seat is not clear; no new run started");
+    if (t.replacement_lobby.empty())
+    {
+        if (!room.empty())
+        {
+            if (!t.create_sent || room == t.original_lobby || !host.Solo(room,t.character,error))
+                return stop("A different lobby is active; no new run started");
+            t.replacement_lobby = room; // waiting solo lobby after a lost Create reply
+        }
+        else
+        {
+            t.create_sent = true;
+            LobbyRoom created;
+            if (!host.CreateLobby(t.character,created,error)) return false;
+            if (created.id.empty() || created.id == t.original_lobby) return stop("No replacement lobby returned");
+            t.replacement_lobby = room = created.id;
+        }
+    }
+    if (room != t.replacement_lobby) return stop("Replacement lobby is no longer active");
+    if (!host.Solo(room,t.character,error) || !host.SetReady(room,true,error) ||
+        !host.StartEncounter(room,t.dungeon,next,error)) return false;
+    if (next.empty() || next == t.original) return stop("No new encounter returned");
+    return true;
+}
+}
