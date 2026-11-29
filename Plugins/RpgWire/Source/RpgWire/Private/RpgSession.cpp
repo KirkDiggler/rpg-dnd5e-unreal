@@ -3,11 +3,14 @@
 #include "RpgLog.h"
 
 #include <chrono>
+#include <mutex>
+#include <thread>
 #include <grpcpp/grpcpp.h>
 
 #include "dnd5e/api/lobby/v1alpha1/service.grpc.pb.h"
 #include "dnd5e/api/session/v1alpha1/service.grpc.pb.h"
 #include "dnd5e/api/session/v1alpha2/record_service.grpc.pb.h"
+#include "dnd5e/api/session/v1alpha2/story_service.grpc.pb.h"
 #include "dnd5e/api/v1alpha1/character.grpc.pb.h"
 
 namespace rpgwire
@@ -367,6 +370,104 @@ bool Session::Record(const std::string& session, const std::string& member, cons
         out->push_back(beat);
     }
     return true;
+}
+
+bool Session::StreamEvents(const std::string& session, const std::string& member, const std::string& after_id,
+                           const std::vector<Member>& roster, grpc::ClientContext& context,
+                           const std::function<void(const Act&)>& on_act,
+                           const std::function<void(const std::string&)>& on_lagged,
+                           const std::function<void()>& on_restarted, std::string* error)
+{
+    context.AddMetadata("authorization", "Dev " + options_.player_id);
+    auto stub = v2::StoryService::NewStub(channel_);
+    v2::StreamEventsRequest request;
+    request.set_session(session);
+    request.set_member(member);
+    request.set_after_id(after_id);
+    auto reader = stub->StreamEvents(&context, request);
+    v2::StreamEventsResponse response;
+    std::vector<Act> run;
+    while (reader->Read(&response))
+    {
+        if (response.has_act())
+        {
+            ReadAct(response.act(), run.emplace_back(), roster);
+            if (response.act().run_end())
+            {
+                for (const Act& act : run) on_act(act);
+                run.clear();
+            }
+        }
+        else if (response.has_lagged()) on_lagged(response.lagged().last_id());
+        else if (response.has_restarted()) on_restarted();
+    }
+    const auto status = reader->Finish();
+    if (!status.ok()) return Refused(status, "StreamEvents", error);
+    if (!run.empty())
+    {
+        if (error) *error = "StreamEvents: incomplete act run";
+        return false;
+    }
+    return true;
+}
+
+struct StoryReader::State
+{
+    std::mutex stop_lock;
+    std::mutex context_lock;
+    grpc::ClientContext* current = nullptr;
+    bool stopping = false;
+    std::thread reader;
+};
+
+StoryReader::StoryReader(Session& session, std::string run, std::string member,
+                         std::vector<Member> roster, std::function<void(const Act&)> on_act,
+                         std::function<void()> on_restarted)
+    : state_(std::make_unique<State>())
+{
+    state_->reader = std::thread([state = state_.get(), &session, run = std::move(run), member = std::move(member),
+        roster = std::move(roster), on_act = std::move(on_act), on_restarted = std::move(on_restarted)]
+    {
+        std::string after;
+        for (;;)
+        {
+            grpc::ClientContext context;
+            {
+                const std::lock_guard<std::mutex> lock(state->context_lock);
+                if (state->stopping) break;
+                state->current = &context;
+            }
+            bool lagged = false;
+            std::string error;
+            const bool ok = session.StreamEvents(run, member, after, roster, context, on_act,
+                [&after, &lagged](const std::string& last)
+                {
+                    after = last;
+                    lagged = true;
+                    UE_LOG(LogRpgWire, Warning, TEXT("EVENTS lagged after=%s"), UTF8_TO_TCHAR(after.c_str()));
+                }, on_restarted, &error);
+            {
+                const std::lock_guard<std::mutex> lock(state->context_lock);
+                state->current = nullptr;
+                if (state->stopping) break;
+            }
+            if (!ok) UE_LOG(LogRpgWire, Warning, TEXT("EVENTS ended %s"), UTF8_TO_TCHAR(error.c_str()));
+            if (!lagged) break;
+        }
+    });
+}
+
+StoryReader::~StoryReader() { Stop(); }
+
+void StoryReader::Stop()
+{
+    const std::lock_guard<std::mutex> stop(state_->stop_lock);
+    {
+        const std::lock_guard<std::mutex> lock(state_->context_lock);
+        state_->stopping = true;
+        if (state_->current) state_->current->TryCancel();
+    }
+    if (state_->reader.joinable()) state_->reader.join();
 }
 
 bool Session::Roster(const std::string& session, const std::string& member, std::vector<Member>* out, std::string* error)

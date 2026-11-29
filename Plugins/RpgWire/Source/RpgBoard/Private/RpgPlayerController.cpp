@@ -2,8 +2,10 @@
 
 #include "Camera/CameraActor.h"
 #include "Components/InputComponent.h"
+#include "Framework/Application/SlateApplication.h"
 #include "InputCoreTypes.h"
 #include "RpgBoard.h"
+#include "RpgHud.h"
 #include "RpgMotion.h"
 #include "RpgLook.h"
 #include "RpgPlay.h"
@@ -87,7 +89,11 @@ void ARpgPlayerController::EndOrbit() { bOrbitHeld = false; }
 
 void ARpgPlayerController::OnWheel(float Axis)
 {
-    if (Axis != 0.f && IsValid(Play)) Play->StepLevel(FMath::Sign(Axis));
+    if (Axis == 0.f || !IsValid(Play)) return;
+    const auto* Hud = Cast<ARpgHud>(GetHUD());
+    const bool bOverPanel = IsValid(Hud) && FSlateApplication::IsInitialized() &&
+        Hud->PointerIsOverPanel(FSlateApplication::Get().GetCursorPos());
+    Play->WheelStep(Axis, bOverPanel);
 }
 
 void ARpgPlayerController::RotateInput(float Axis, float DeltaSeconds)

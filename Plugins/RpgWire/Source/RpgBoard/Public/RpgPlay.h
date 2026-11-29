@@ -14,6 +14,7 @@ struct FRpgVerbButton
     FString Label;
     bool bEnabled = false;
     FString Reason;
+    bool bCommit = false;
 };
 
 struct FRpgPanelModel
@@ -24,6 +25,7 @@ struct FRpgPanelModel
     TArray<FRpgVerbButton> Verbs;
     TMap<FString, int32> Standing;
     TArray<FString> Record;
+    TArray<FString> Events;
 };
 
 struct RPGBOARD_API FRpgTarget
@@ -54,6 +56,7 @@ public:
     void EndTurn();
     void SetLevel(int32 Level);
     void StepLevel(int32 Direction);
+    void WheelStep(float Value, bool bOverPanel);
     void Rotate(float Degrees);
     void Orbit(float Yaw, float Pitch);
     void Pan(float Dx, float Dy);
@@ -77,6 +80,7 @@ private:
     FString TurnMember;
     FString LastWords;
     TArray<FString> Record;
+    TArray<FString> Events;
     FString WaitReason;
     void AddRecord(const FString& Line);
     FRpgPanelModel BuildPanel() const;

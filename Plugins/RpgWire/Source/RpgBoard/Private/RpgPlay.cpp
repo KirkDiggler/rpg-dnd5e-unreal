@@ -1,4 +1,5 @@
 #include "RpgPlay.h"
+#include "RpgDescribe.h"
 
 #include "Async/Async.h"
 #include "Containers/StringConv.h"
@@ -155,6 +156,7 @@ struct URpgPlay::FState
     // Blocking RPCs and stream stop execute only on workers.
     TSharedPtr<rpgwire::Session, ESPMode::ThreadSafe> Session;
     TSharedPtr<rpgwire::RecordStream, ESPMode::ThreadSafe> Stream;
+    TSharedPtr<rpgwire::StoryReader, ESPMode::ThreadSafe> Story;
     // These read models belong to the game thread after marshal.
     rpgwire::Afforded Afforded_;
     FRoster Roster;
@@ -291,6 +293,38 @@ void URpgPlay::Join(const FRpgTarget& Target)
             ReportFactions(Members);
             Joined.Identities = MoveTemp(Members);
             UE_LOG(LogRpgPlay, Display, TEXT("ATLAS cells=%d placed=%d"), Joined.KnownCells.Num(), static_cast<int32>(Atlas.placed.size()));
+            Joined.Story = MakeShared<rpgwire::StoryReader, ESPMode::ThreadSafe>(*Session,
+                Joined.Options.session, Joined.Options.member, Joined.Identities,
+                [Weak](const rpgwire::Act& Event)
+                {
+                    AsyncTask(ENamedThreads::GameThread, [Weak, Act = Event]() mutable
+                    {
+                        URpgPlay* Owner = Weak.Get();
+                        if (!Owner || !Owner->State || Owner->bLeaving) return;
+                        // Use the current roster, including names newly admitted by sight.
+                        const auto& Roster = Owner->State->Identities;
+                        const auto* Subject = FindIdentity(Roster, Read(Act.subject));
+                        const auto* Target = FindIdentity(Roster, Read(Act.target));
+                        Act.subject_name = Subject ? Subject->name : std::string{};
+                        Act.target_name = Target ? Target->name : std::string{};
+                        FString Line = DescribeAct(Act, Owner->BuildPanel());
+                        UE_LOG(LogRpgPlay, Display, TEXT("EVENTS act id=%s %s"), *Read(Act.id), *Line);
+                        AppendEvent(Owner->Events, MoveTemp(Line));
+                        if (Owner->bReady && Owner->OnPanel) Owner->OnPanel(Owner->BuildPanel());
+                    });
+                },
+                [Weak]
+                {
+                    AsyncTask(ENamedThreads::GameThread, [Weak]
+                    {
+                        if (auto* Owner = Weak.Get(); Owner && Owner->State && !Owner->bLeaving)
+                        {
+                            UE_LOG(LogRpgPlay, Display, TEXT("EVENTS restarted"));
+                            Owner->Events.Reset();
+                            if (Owner->bReady && Owner->OnPanel) Owner->OnPanel(Owner->BuildPanel());
+                        }
+                    });
+                });
             Play->bJoined = true;
             Play->TryReady();
         });
@@ -570,6 +604,12 @@ void URpgPlay::ClickFigure(const FString& Member)
 }
 
 void URpgPlay::SetLevel(int32 Level) { if (IsValid(Board)) Board->SetCameraLevel(Level); }
+void URpgPlay::WheelStep(float Value, bool bOverPanel)
+{
+    if (bOverPanel || Value == 0.f) return;
+    StepLevel(FMath::Sign(Value));
+}
+
 void URpgPlay::StepLevel(int32 Direction) { if (IsValid(Board)) Board->StepCameraLevel(Direction); }
 void URpgPlay::Pan(float Dx, float Dy) { if (IsValid(Board)) Board->PanCamera(Dx, Dy); }
 void URpgPlay::ToggleFollow() { if (IsValid(Board)) Board->ToggleCameraFollow(); }
@@ -710,6 +750,7 @@ void URpgPlay::Leave()
     {
         const auto& Options = Active->Options;
         std::string Error;
+        if (Active->Story) Active->Story->Stop();
         const bool Ok = Active->Session->Exit(Options.session, Options.member, &Error);
         Active->Stream->Stop();
         AsyncTask(ENamedThreads::GameThread, [Weak, Ok, Why = Read(Error)]
@@ -749,6 +790,7 @@ void URpgPlay::PublishStatus() const
 
 void URpgPlay::BeginDestroy()
 {
+    if (State && State->Story) State->Story->Stop();
     if (!bLeaving && State && State->Stream)
     {
         Async(EAsyncExecution::ThreadPool, [Stream = State->Stream] { Stream->Stop(); });
@@ -807,8 +849,8 @@ namespace
     FRpgPanelModel MakePanel(const rpgwire::Afforded& Offer, const FString& Acting, const FString& Me,
         const TMap<FString, int32>& Standing, const TArray<FString>& Record, const FString& WaitReason = {})
     {
-        FRpgPanelModel Model{Acting, Acting == Me, Offer.clock, {}, Standing, Record};
-        FRpgVerbButton End{kEndTurn, TEXT("End Turn"), false, {}};
+        FRpgPanelModel Model{Acting, Acting == Me, Offer.clock, {}, Standing, Record, {}};
+        FRpgVerbButton End{kEndTurn, TEXT("End Turn"), false, {}, true};
         if (!Model.bMyTurn && !Acting.IsEmpty()) End.Reason = TEXT("not your turn — ") + Acting + TEXT(" acts");
         for (const auto& Row : Offer.declarations)
         {
@@ -816,7 +858,7 @@ namespace
             switch (Row.verb)
             {
             case kAttack: Model.Verbs.Add({kAttack, TEXT("Attack"), Row.available, Why}); break;
-            case kEndTurn: End = {kEndTurn, TEXT("End Turn"), Row.available, Why}; break;
+            case kEndTurn: End = {kEndTurn, TEXT("End Turn"), Row.available, Why, true}; break;
             default:
 #if !UE_BUILD_SHIPPING
                 Model.Record.Add(TEXT("Afford ") + Read(Row.verb_name) + TEXT(": ") + (Row.available ? TEXT("available") : TEXT("withheld: ") + Why));
@@ -824,7 +866,7 @@ namespace
                 break;
             }
         }
-        if (Offer.clock == 1) Model.Verbs.Add({URpgPlay::WaitVerb, TEXT("Wait"), true, WaitReason});
+        if (Offer.clock == 1) Model.Verbs.Add({URpgPlay::WaitVerb, TEXT("Wait"), true, WaitReason, true});
         else Model.Verbs.Add(MoveTemp(End));
         return Model;
     }
@@ -841,7 +883,9 @@ void URpgPlay::AddRecord(const FString& Line)
 FRpgPanelModel URpgPlay::BuildPanel() const
 {
     if (!State) return {};
-    return MakePanel(State->Afforded_, TurnMember, Read(State->Options.member), State->Standing, Record, WaitReason);
+    auto Model = MakePanel(State->Afforded_, TurnMember, Read(State->Options.member), State->Standing, Record, WaitReason);
+    Model.Events = Events;
+    return Model;
 }
 
 #if WITH_DEV_AUTOMATION_TESTS

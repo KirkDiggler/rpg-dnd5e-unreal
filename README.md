@@ -43,11 +43,15 @@ they are seen again or confirms their last position is no longer known.
 | C | 4,500 cm | −65° | 42° |
 | D | 7,500 cm | −72° | 42° |
 
-The panel shows the clock, who acts in a fight, figure standing, and the
-available controls. **Attack** arms a figure selection; Esc or right click
-cancels it. The commit slot is **Wait** in free roam and **End Turn** in a
-fight. Neither is bound to a key. Developers can show the record with
-`rpg.hud.record 1` (off by default).
+The bottom bar shows the clock, who acts, and figure standing on the left,
+verbs in the centre, and the commit button on the right. **Attack** arms a
+figure selection; Esc or right click cancels it. The commit slot is **Wait**
+in free roam and **End Turn** in a fight. Neither is bound to a key.
+
+Above the bar, **History** shows the latest eight described acts from the
+seated player's story stream, newest last. In development builds,
+`rpg.hud.record 1` adds **History | Debug** tabs; choose **Debug** for raw
+record beats and refusals. The switch is off by default.
 
 ## How the project is put together
 

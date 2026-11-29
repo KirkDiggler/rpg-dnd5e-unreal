@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Check projected scene subjects against their screenshot footprints."""
+from collections import deque
 from pathlib import Path
 import re
 import sys
@@ -29,17 +30,36 @@ def read_shot(frame, filename):
     subjects, members, buttons = {}, {}, {}
     level = None
     settled = None
+    bar = events = None
+    described, shown = deque(maxlen=8), deque(maxlen=8)
+    waited = False
     with open(filename, encoding='utf-8', errors='replace') as log:
         for line in log:
             if match := re.search(r'LogRpgPlay: Display: SHOT (.+)\s*$', line.rstrip()):
                 if Path(match[1]).name == Path(frame).name:
-                    return subjects, members, buttons, level, settled
+                    return subjects, members, buttons, level, settled, bar, events, described, shown, waited
                 subjects.clear()
                 buttons.clear()
+                bar = events = None
             elif match := re.search(r'\bCAM level ([A-D])', line):
                 level, settled = match[1], None
             elif match := re.search(r'\bCAM settle ([A-D])', line):
                 settled = match[1]
+            elif match := re.search(r'LogRpgPlay: Display: EVENTS act id=\S+ (.+)$', line.rstrip()):
+                described.append(match[1])
+                waited = waited or match[1] == 'alice waits'
+            elif 'LogRpgPlay: Display: PANEL scale=' in line:
+                shown.clear()
+            elif match := re.search(r'LogRpgPlay: Display: EVENTS show (.+)$', line.rstrip()):
+                shown.append(match[1])
+            elif 'LogRpgPlay: Display: EVENTS restarted' in line:
+                described.clear()
+                shown.clear()
+                waited = False
+            elif match := re.search(r'\bPANEL bar ((?:-?\d+ ?){4})$', line.rstrip()):
+                bar = tuple(map(int, match[1].split()))
+            elif match := re.search(r'\bPANEL events ((?:-?\d+ ?){4}) lines=(\d+)$', line.rstrip()):
+                events = tuple(map(int, match[1].split())), int(match[2])
             elif match := re.search(r'\bPANEL (.+) (-?\d+) (-?\d+) (-?\d+) (-?\d+) enabled=([01])', line):
                 name, *coords, enabled = match.groups()
                 buttons[name] = tuple(map(int, coords)), enabled == '1'
@@ -52,10 +72,19 @@ def read_shot(frame, filename):
                 members[match[1]] = match[2].startswith('native=')
             elif match := LOST.search(line):
                 members.pop(match[1], None)
-    return {}, {}, {}, None, None
+    return {}, {}, {}, None, None, None, None, (), (), False
 
 
-def special(image, subjects, buttons, level, settled, args):
+def in_frame(image, rect):
+    x0, y0, x1, y1 = rect
+    return 0 <= x0 < x1 < image.width and 0 <= y0 < y1 < image.height
+
+
+def bottom_third(image, rect):
+    return rect is not None and in_frame(image, rect) and rect[1] >= image.height * 2 / 3
+
+
+def special(image, subjects, buttons, level, settled, bar, events, described, shown, waited, args):
     mode, name, *rest = args
     row = subjects.get('alice' if mode == 'camera' else name)
     floor = ((0x9E, 0xA3, 0xA8), (0xC9, 0xA6, 0x6B), (0x2D, 0x31, 0x38))
@@ -75,19 +104,33 @@ def special(image, subjects, buttons, level, settled, args):
         return colour == 'SHADOW' and count >= 20
     if mode == 'panel' and name in buttons:
         rect, enabled = buttons[name]
-        return enabled and sum(near(pixel, (0x25, 0x74, 0xAD)) for pixel in pixels(image, rect)) >= 20
+        return (enabled and bottom_third(image, bar) and bottom_third(image, rect)
+                and sum(near(pixel, (0x25, 0x74, 0xAD)) for pixel in pixels(image, rect)) >= 20)
+    if mode == 'events' and events and bar:
+        rect, lines = events
+        if not (2 <= lines <= 8 and in_frame(image, rect) and rect[3] <= bar[1]):
+            return False
+        # The log binds text to the widget; bright pixels in its rect prove
+        # the UI was actually rendered into this frame, not just reported.
+        has_text = sum(min(pixel) >= 150 for pixel in pixels(image, rect)) >= 20
+        if name == 'opening':
+            return has_text
+        if name == 'walk':
+            return has_text and bool(shown) and shown[-1] == 'alice walks'
+        if name == 'after-wait':
+            return has_text and waited and lines == 8 and len(shown) == 8 and shown == described
     return False
 
 
 def main():
     if len(sys.argv) < 3:
-        print('usage: lookcheck.py <frame.png> <run-log> [camera LEVEL MOUNTED|shadow MEMBER|panel LABEL]', file=sys.stderr)
+        print('usage: lookcheck.py <frame.png> <run-log> [camera LEVEL MOUNTED|shadow MEMBER|panel LABEL|events opening|walk|after-wait]', file=sys.stderr)
         return 1
-    subjects, members, buttons, level, settled = read_shot(*sys.argv[1:3])
+    subjects, members, *evidence = read_shot(*sys.argv[1:3])
     if len(sys.argv) > 3:
         try:
             with Image.open(sys.argv[1]) as frame:
-                ok = special(frame.convert('RGB'), subjects, buttons, level, settled, sys.argv[3:])
+                ok = special(frame.convert('RGB'), subjects, *evidence, sys.argv[3:])
         except OSError:
             ok = False
         print(f'{"PASS" if ok else "FAIL"} {sys.argv[3]} {sys.argv[4]}')
