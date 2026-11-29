@@ -124,3 +124,43 @@ bool FReadActRoster::RunTest(const FString& Parameters)
     return !HasAnyErrors();
 }
 #endif
+
+#if WITH_DEV_AUTOMATION_TESTS
+#include "dnd5e/api/lobby/v1alpha1/service.pb.h"
+#include "dnd5e/api/v1alpha1/character.pb.h"
+
+#define RPG_LOBBY_READER(Test, Name) \
+    IMPLEMENT_SIMPLE_AUTOMATION_TEST(Test, "RpgWire.Read." Name, EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter) \
+    bool Test::RunTest(const FString& Parameters)
+
+RPG_LOBBY_READER(FRpgReadCharacterTest, "ReadCharacterCarriesNameAndRefs")
+{
+    namespace pb = dnd5e::api::v1alpha1;
+    pb::Character wire;
+    wire.set_id("hero"); wire.set_name("Alice"); wire.set_level(2);
+    wire.set_class_(pb::CLASS_FIGHTER); wire.set_race(pb::RACE_HUMAN);
+    const auto value = rpgwire::ReadCharacter(wire);
+    TestTrue(TEXT("identity and level"), value.id == "hero" && value.name == "Alice" && value.level == 2);
+    TestTrue(TEXT("wire enums"), value.class_ref == "CLASS_FIGHTER" && value.race_ref == "RACE_HUMAN");
+    return !HasAnyErrors();
+}
+RPG_LOBBY_READER(FRpgReadLobbyMemberTest, "ReadLobbyMemberCarriesHostReadyConnected")
+{
+    dnd5e::api::lobby::v1alpha1::LobbyMember wire;
+    wire.set_player_id("host"); wire.set_character_id("hero"); wire.set_character_name("Alice");
+    wire.set_is_host(true); wire.set_is_ready(false); wire.set_is_connected(true);
+    const auto value = rpgwire::ReadLobbyMember(wire);
+    TestTrue(TEXT("identity"), value.player == "host" && value.character == "hero" && value.name == "Alice");
+    TestTrue(TEXT("distinct flags"), value.host && !value.ready && value.connected);
+    return !HasAnyErrors();
+}
+RPG_LOBBY_READER(FRpgReadDungeonTest, "ReadDungeonCarriesKeyAndName")
+{
+    dnd5e::api::lobby::v1alpha1::DungeonSummary wire;
+    wire.set_key("castle"); wire.set_name("The Castle");
+    const auto value = rpgwire::ReadDungeon(wire);
+    TestTrue(TEXT("key and name"), value.key == "castle" && value.name == "The Castle");
+    return !HasAnyErrors();
+}
+#undef RPG_LOBBY_READER
+#endif

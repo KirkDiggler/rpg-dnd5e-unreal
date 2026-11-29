@@ -1,4 +1,6 @@
 #include "RpgRead.h"
+#include "dnd5e/api/lobby/v1alpha1/service.pb.h"
+#include "dnd5e/api/v1alpha1/character.pb.h"
 #include "dnd5e/api/session/v1alpha1/types.pb.h"
 #include "dnd5e/api/session/v1alpha2/act.pb.h"
 #include <algorithm>
@@ -178,5 +180,22 @@ void ReadAct(const v2::Act& wire, Act& out, const std::vector<Member>& roster)
     }
     out.subject_name = RosterName(roster, out.subject);
     out.target_name = RosterName(roster, out.target);
+}
+}
+
+namespace rpgwire
+{
+Character ReadCharacter(const dnd5e::api::v1alpha1::Character& wire)
+{
+    namespace pb = dnd5e::api::v1alpha1;
+    return {wire.id(), wire.name(), wire.level(), pb::Class_Name(wire.class_()), pb::Race_Name(wire.race())};
+}
+LobbyMember ReadLobbyMember(const dnd5e::api::lobby::v1alpha1::LobbyMember& wire)
+{
+    return {wire.player_id(), wire.character_id(), wire.character_name(), wire.is_host(), wire.is_ready(), wire.is_connected()};
+}
+Dungeon ReadDungeon(const dnd5e::api::lobby::v1alpha1::DungeonSummary& wire)
+{
+    return {wire.key(), wire.name()};
 }
 }

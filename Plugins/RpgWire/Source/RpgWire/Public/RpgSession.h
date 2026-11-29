@@ -93,6 +93,7 @@ struct Character
     std::string id;
     std::string name;
     int level = 0;
+    std::string class_ref, race_ref;
 };
 
 /// One member of a session's roster.

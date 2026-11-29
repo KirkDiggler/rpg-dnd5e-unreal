@@ -101,11 +101,7 @@ bool Session::Characters(std::vector<Character>* out, std::string* error)
     out->clear();
     for (const auto& wire : response.characters())
     {
-        Character value;
-        value.id = wire.id();
-        value.name = wire.name();
-        value.level = wire.level();
-        out->push_back(value);
+        out->push_back(ReadCharacter(wire));
     }
     return true;
 }
