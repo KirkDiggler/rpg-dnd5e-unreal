@@ -40,7 +40,21 @@ CharacterOptions::Choice ReadChoice(const cpb::Choice& wire)
     for (const auto value : wire.fighting_style_options().available()) add(cpb::FightingStyle_Name(static_cast<cpb::FightingStyle>(value)));
     for (const auto& ref : wire.spell_options().available_refs()) add(ref);
     for (const auto& bundle : wire.equipment_options().bundles())
+    {
         if (bundle.category_choices().empty()) out.options.push_back({bundle.id(), bundle.label()});
+        else if (bundle.category_choices_size() == 1 && bundle.category_choices(0).choose() == 1)
+        {
+            // A bundle with one open weapon pick can be shown as explicit
+            // bundle/weapon rows, using only the engine's concrete options.
+            for (const auto& item : bundle.category_choices(0).options())
+            {
+                if (!item.has_weapon()) continue;
+                const auto ref = cpb::Weapon_Name(item.weapon());
+                const auto& label = item.equipment_detail().name();
+                out.options.push_back({bundle.id() + "|" + ref, bundle.label() + " — " + (label.empty() ? ref : label)});
+            }
+        }
+    }
     return out;
 }
 
@@ -74,7 +88,22 @@ bool WriteChoices(const std::vector<DraftChoice>& choices, cpb::ChoiceSource sou
             else if (kind == cpb::CHOICE_CATEGORY_TOOLS && cpb::Tool_Parse(selection, &tool)) wire.mutable_tools()->add_tools(tool);
             else if (kind == cpb::CHOICE_CATEGORY_FIGHTING_STYLE && cpb::FightingStyle_Parse(selection, &style)) wire.mutable_fighting_style()->set_style(style);
             else if (kind == cpb::CHOICE_CATEGORY_SPELLS || kind == cpb::CHOICE_CATEGORY_CANTRIPS) wire.mutable_spells()->add_spell_refs(selection);
-            else if (kind == cpb::CHOICE_CATEGORY_EQUIPMENT) { wire.set_option_id(selection); wire.mutable_equipment(); }
+            else if (kind == cpb::CHOICE_CATEGORY_EQUIPMENT)
+            {
+                const auto split = selection.find('|');
+                wire.set_option_id(selection.substr(0, split));
+                auto* equipment = wire.mutable_equipment();
+                if (split != std::string::npos)
+                {
+                    cpb::Weapon weapon;
+                    if (!cpb::Weapon_Parse(selection.substr(split + 1), &weapon))
+                    {
+                        error = "Unknown weapon selection: " + selection;
+                        return false;
+                    }
+                    equipment->add_items()->set_weapon(weapon);
+                }
+            }
             else { error = "Unsupported selection for " + choice.id + ": " + selection; return false; }
         }
     }

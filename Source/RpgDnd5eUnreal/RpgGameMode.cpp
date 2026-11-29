@@ -146,7 +146,7 @@ void ARpgGameMode::Seat(const FRpgTarget& Target)
     const TWeakObjectPtr<ARpgGameMode> Weak(this);
     Play = URpgPlay::Create(this, Board,
         [Weak](const FString& Line) { if (ARpgGameMode* Mode = Weak.Get()) Mode->SetStatus(Line); },
-        [Weak](bool Ok, const FString& Detail)
+        [Weak, LobbyShot = Lobby ? Target.ShotOnJoin : FString()](bool Ok, const FString& Detail)
         {
             ARpgGameMode* Mode = Weak.Get();
             if (!Mode) return;
@@ -162,6 +162,7 @@ void ARpgGameMode::Seat(const FRpgTarget& Target)
                 Controller->ConsoleCommand(TEXT("ShowFlag.Tonemapper 0"));
             }
             if (!Mode->Lobby) GameModule().Ready(Mode);
+            else if (!LobbyShot.IsEmpty()) TakeShot(Mode->GetWorld(), Mode->Board, LobbyShot);
         },
         [Weak] { if (ARpgGameMode* Mode = Weak.Get()) Mode->Left(); });
     Play->OnPanel = [Weak](const FRpgPanelModel& Model)
@@ -174,7 +175,7 @@ void ARpgGameMode::Seat(const FRpgTarget& Target)
             Hud->SetPanel(Model);
         }
     };
-    if (!Target.ShotOnJoin.IsEmpty())
+    if (!Lobby && !Target.ShotOnJoin.IsEmpty())
     {
         Play->SetOnFirstJoin([Weak, Path = Target.ShotOnJoin]
         {
