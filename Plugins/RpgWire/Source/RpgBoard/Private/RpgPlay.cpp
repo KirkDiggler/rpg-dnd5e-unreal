@@ -604,6 +604,12 @@ void URpgPlay::ClickFigure(const FString& Member)
 }
 
 void URpgPlay::SetLevel(int32 Level) { if (IsValid(Board)) Board->SetCameraLevel(Level); }
+void URpgPlay::WheelStep(float Value, bool bOverPanel)
+{
+    if (bOverPanel || Value == 0.f) return;
+    StepLevel(FMath::Sign(Value));
+}
+
 void URpgPlay::StepLevel(int32 Direction) { if (IsValid(Board)) Board->StepCameraLevel(Direction); }
 void URpgPlay::Pan(float Dx, float Dy) { if (IsValid(Board)) Board->PanCamera(Dx, Dy); }
 void URpgPlay::ToggleFollow() { if (IsValid(Board)) Board->ToggleCameraFollow(); }

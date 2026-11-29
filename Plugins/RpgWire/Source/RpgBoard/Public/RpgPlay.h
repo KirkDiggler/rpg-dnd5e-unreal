@@ -56,6 +56,7 @@ public:
     void EndTurn();
     void SetLevel(int32 Level);
     void StepLevel(int32 Direction);
+    void WheelStep(float Value, bool bOverPanel);
     void Rotate(float Degrees);
     void Orbit(float Yaw, float Pitch);
     void Pan(float Dx, float Dy);

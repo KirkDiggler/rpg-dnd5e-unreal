@@ -68,6 +68,21 @@ bool FRpgWheelControlTest::RunTest(const FString& Parameters)
     return !HasAnyErrors();
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FRpgWheelPanelTest, "RpgClient.RpgBoard.Controls.WheelOverThePanelDoesNotZoom", EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FRpgWheelPanelTest::RunTest(const FString& Parameters)
+{
+    UWorld* World = UWorld::CreateWorld(EWorldType::Game, false);
+    auto* Board = World->SpawnActor<ARpgBoard>();
+    auto* Play = URpgPlay::Create(Board, Board, {}, {}, {});
+    const int32 Initial = Board->CameraState().Level;
+    Play->WheelStep(1.f, true);
+    TestEqual(TEXT("wheel over panel leaves the camera level alone"), Board->CameraState().Level, Initial);
+    Play->WheelStep(1.f, false);
+    TestEqual(TEXT("wheel away from panel steps the camera"), Board->CameraState().Level, Initial + 1);
+    World->DestroyWorld(false);
+    return !HasAnyErrors();
+}
+
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FRpgRotateControlTest, "RpgClient.RpgBoard.Controls.RotateMovesYawNotPitch", EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
 bool FRpgRotateControlTest::RunTest(const FString& Parameters)
 {

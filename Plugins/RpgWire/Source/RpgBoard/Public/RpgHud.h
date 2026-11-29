@@ -21,6 +21,8 @@ public:
     void SetPlay(URpgPlay* InPlay);
     void SetPanel(const FRpgPanelModel& Model);
     void LogPanelRects() const;
+    // ScreenPos is in Slate desktop coordinates, like widget geometry.
+    bool PointerIsOverPanel(const FVector2D& ScreenPos) const;
     void DrawHUD() override;
     void EndPlay(const EEndPlayReason::Type Reason) override;
 

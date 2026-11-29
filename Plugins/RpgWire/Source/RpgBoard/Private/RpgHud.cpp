@@ -33,6 +33,14 @@ namespace
 #endif
     }
 
+    FBox2D PanelArea(const SWidget& Widget)
+    {
+        const auto& Geometry = Widget.GetCachedGeometry();
+        const FVector2D Min = Geometry.LocalToAbsolute(FVector2D::ZeroVector);
+        const FVector2D Max = Geometry.LocalToAbsolute(Geometry.GetLocalSize());
+        return Max.X > Min.X && Max.Y > Min.Y ? FBox2D(Min, Max) : FBox2D(ForceInit);
+    }
+
     const FSlateColorBrush PanelBrush(FLinearColor(0.025f, 0.03f, 0.04f, 0.95f));
     const FButtonStyle& VerbStyle()
     {
@@ -143,6 +151,16 @@ void ARpgHud::RebuildWidgets(const FRpgPanelModel& Model)
     bNeedsRects = true;
 }
 
+bool ARpgHud::PointerIsOverPanel(const FVector2D& ScreenPos) const
+{
+    const auto Contains = [&ScreenPos](const SWidget& Widget)
+    {
+        const FBox2D Area = PanelArea(Widget);
+        return Area.bIsValid && Area.IsInsideOrOn(ScreenPos);
+    };
+    return Root && ((Bar && Contains(*Bar)) || (EventList && Contains(*EventList)));
+}
+
 void ARpgHud::LogPanelRects() const
 {
     if (!Root || !GEngine || !GEngine->GameViewport) return;
@@ -151,10 +169,10 @@ void ARpgHud::LogPanelRects() const
     const FVector2D Origin = Window->GetPositionInScreen();
     const auto LogArea = [&Origin](const SWidget& Widget, bool bEvents, int32 Count)
     {
-        const auto& Geometry = Widget.GetCachedGeometry();
-        const FVector2D Start = Geometry.LocalToAbsolute(FVector2D::ZeroVector) - Origin;
-        const FVector2D End = Geometry.LocalToAbsolute(Geometry.GetLocalSize()) - Origin;
-        if (End.X <= Start.X || End.Y <= Start.Y) return;
+        const FBox2D Area = PanelArea(Widget);
+        if (!Area.bIsValid) return;
+        const FVector2D Start = Area.Min - Origin;
+        const FVector2D End = Area.Max - Origin;
         if (bEvents)
         {
             UE_LOG(LogRpgPlay, Display, TEXT("PANEL events %d %d %d %d lines=%d"),
