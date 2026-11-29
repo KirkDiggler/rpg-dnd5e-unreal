@@ -32,12 +32,18 @@ if [ "$SCENARIO" = lobby ]; then
   export RPG_LOBBY_PLAYER="${RPG_LOBBY_PLAYER:-player-alice}"
   export RPG_LOBBY_PLAY_SHOT="$OUT/lobby-play.png"
   if [ "$MODE" = --play ]; then
+    export RPG_LOBBY_PLAY_SHOT="$OUT/lobby-play-$RPG_LOBBY_PLAYER.png"
     exec "${EDITOR[@]}" -windowed -ResX=1280 -ResY=720
   fi
   LOG="$OUT/lobby.log"
   rm -f "$OUT"/lobby-{character,entry,party,play}.png
   CMDS="rpg.lobby.shot '$OUT/lobby-character.png' @2,rpg.lobby.create @3"
   CMDS+=",rpg.lobby.create Alice RACE_HUMAN CLASS_BARBARIAN BACKGROUND_HERMIT @6"
+  CMDS+=",rpg.lobby.choice human-languages 0 LANGUAGE_ORC @6.2"
+  CMDS+=",rpg.lobby.choice barbarian-skills 0 SKILL_ATHLETICS @6.4,rpg.lobby.choice barbarian-skills 1 SKILL_INTIMIDATION @6.6"
+  CMDS+=",rpg.lobby.choice barbarian-weapons-primary 0 barbarian-weapon-a @6.8"
+  CMDS+=",rpg.lobby.choice barbarian-weapons-secondary 0 barbarian-secondary-a @7.0,rpg.lobby.choice barbarian-pack 0 barbarian-pack-a @7.2"
+  CMDS+=",rpg.lobby.finalize @8"
   CMDS+=",rpg.lobby.play @9,rpg.lobby.shot '$OUT/lobby-entry.png' @11,rpg.lobby.create-lobby @12"
   CMDS+=",rpg.lobby.ready @15,rpg.lobby.dungeon the-mad-king @16,rpg.lobby.shot '$OUT/lobby-party.png' @18"
   CMDS+=",rpg.lobby.start @19,rpg.play.exit @25,rpg.lobby.exit @26"

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "RpgSession.h"
+#include <array>
 
 namespace rpgwire
 {
@@ -21,10 +22,35 @@ struct DraftValidation
     bool complete = false, valid = false;
     std::vector<std::string> missing, words;
 };
+struct DraftChoice
+{
+    std::string id, kind;
+    std::vector<std::string> selections;
+};
 struct CharacterOptions
 {
-    struct Item { std::string ref, name; };
+    struct Option { std::string ref, name; };
+    struct Choice
+    {
+        std::string id, name, kind;
+        int count = 0;
+        std::vector<Option> options;
+    };
+    struct Item { std::string ref, name; std::vector<Choice> choices; };
     std::vector<Item> races, classes, backgrounds;
+};
+
+// Cancellation uses the same gRPC runtime as the stream. Do not construct
+// or cancel gRPC contexts across the Unreal shared-module boundary.
+class RPGWIRE_API LobbySubscription
+{
+public:
+    LobbySubscription();
+    ~LobbySubscription();
+    void Cancel();
+private:
+    friend class Lobby;
+    std::unique_ptr<grpc::ClientContext> context_;
 };
 
 // Blocking, like Session. The callback for StreamLobby runs on the reader's
@@ -38,9 +64,10 @@ public:
     bool ListCharacterOptions(CharacterOptions& out, std::string& error);
     bool CreateDraft(std::string& id, std::string& error);
     bool UpdateDraftName(const std::string& id, const std::string& name, std::string& error);
-    bool UpdateDraftRace(const std::string& id, const std::string& ref, std::string& error);
-    bool UpdateDraftClass(const std::string& id, const std::string& ref, std::string& error);
-    bool UpdateDraftBackground(const std::string& id, const std::string& ref, std::string& error);
+    bool UpdateDraftRace(const std::string& id, const std::string& ref, const std::vector<DraftChoice>& choices, std::string& error);
+    bool UpdateDraftClass(const std::string& id, const std::string& ref, const std::vector<DraftChoice>& choices, std::string& error);
+    bool UpdateDraftBackground(const std::string& id, const std::string& ref, const std::vector<DraftChoice>& choices, std::string& error);
+    bool UpdateAbilityScores(const std::string& id, const std::array<int, 6>& scores, std::string& error);
     bool ValidateDraft(const std::string& id, DraftValidation& out, std::string& error);
     bool FinalizeDraft(const std::string& id, Character& out, std::string& error);
     bool CreateLobby(const std::string& character, LobbyRoom& out, std::string& error);
@@ -49,7 +76,7 @@ public:
     bool LeaveLobby(const std::string& id, std::string& error);
     bool StartEncounter(const std::string& id, const std::string& dungeon, std::string& encounter, std::string& error);
     bool ListDungeons(std::vector<Dungeon>& out, std::string& error);
-    bool StreamLobby(LobbyRoom room, grpc::ClientContext& context,
+    bool StreamLobby(LobbyRoom room, LobbySubscription& subscription,
                      const std::function<void(const LobbyRoom&, const std::string&)>& on_room, std::string& error);
     // Success with an empty session is the normal not-seated case.
     bool GetSeat(const std::string& character, std::string& session, std::string& error);

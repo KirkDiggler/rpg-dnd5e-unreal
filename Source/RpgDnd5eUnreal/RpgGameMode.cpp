@@ -294,15 +294,21 @@ void ARpgGameMode::InjectLobby(const FString& Command, const TArray<FString>& Ar
             Lobby->SetDraftRace(Args[1]);
             Lobby->SetDraftClass(Args[2]);
             if (Args.Num() == 4) Lobby->SetDraftBackground(Args[3]);
-            Lobby->FinalizeDraft();
+
         }
     }
+    else if (Command == TEXT("choice") && Args.Num() == 3)
+    {
+        int32 Index;
+        if (LexTryParseString(Index, *Args[1])) Lobby->SetDraftChoice(Args[0], Index, Args[2]);
+    }
+    else if (Command == TEXT("finalize") && Args.IsEmpty()) Lobby->FinalizeDraft();
     else if (Command == TEXT("play"))
     {
-        const auto& Characters = Lobby->Model().Characters;
-        if (Args.IsEmpty() && !Characters.IsEmpty()) Lobby->PlayCharacter(Characters.Last().Id);
+        if (Args.IsEmpty()) Lobby->PlayCharacter(Lobby->Model().LastFinalizedCharacter);
         else if (Args.Num() == 1) Lobby->PlayCharacter(Args[0]);
     }
+    else if (Command == TEXT("resume") && Args.IsEmpty()) Lobby->Resume();
     else if (Command == TEXT("create-lobby") && Args.IsEmpty()) Lobby->CreateLobby();
     else if (Command == TEXT("ready") && Args.IsEmpty()) Lobby->SetReady(true);
     else if (Command == TEXT("dungeon") && Args.Num() == 1) Lobby->ChooseDungeon(Args[0]);

@@ -6,6 +6,17 @@
 
 enum class ERpgLobbyScreen { Characters, Draft, Entry, Party };
 struct FRpgLobbyOption { FString Ref, Name; };
+struct FRpgLobbyChoice
+{
+    FString Id, Name, Kind;
+    int32 Count = 0;
+    TArray<FRpgLobbyOption> Options;
+};
+struct FRpgLobbyCatalogItem
+{
+    FRpgLobbyOption Item;
+    TArray<FRpgLobbyChoice> Choices;
+};
 struct FRpgLobbyCharacter { FString Id, Name, Class, Race; int32 Level = 0; };
 struct FRpgLobbyMember { FString Player, Character, Name; bool bHost = false, bReady = false, bConnected = false; };
 struct FRpgLobbyDungeon { FString Key, Name; };
@@ -13,7 +24,14 @@ struct FRpgLobbyDraft
 {
     FString Id, Name, Race, Class, Background;
     TArray<FString> Missing;
-    TArray<FRpgLobbyOption> Races, Classes, Backgrounds;
+    TArray<FRpgLobbyCatalogItem> Races, Classes, Backgrounds;
+    TMap<FString, TArray<FString>> Picks;
+    TSet<FString> ChoiceFields;
+    TArray<int32> Scores{15, 14, 13, 12, 10, 8};
+    bool bScoresShown = false;
+    void ReadRefusal(const FString& Words);
+    TArray<FRpgLobbyChoice> VisibleChoices(const FString& Field) const;
+    void ResetChoices(const FString& Field);
     bool bValidationKnown = false;
 };
 struct FRpgLobbyModel
@@ -21,7 +39,7 @@ struct FRpgLobbyModel
     ERpgLobbyScreen Screen = ERpgLobbyScreen::Characters;
     TArray<FRpgLobbyCharacter> Characters;
     FRpgLobbyDraft Draft;
-    FString LobbyId, Code, Host, Player, ChosenDungeon, Error, ResumeSession, SelectedCharacter;
+    FString LobbyId, Code, Host, Player, ChosenDungeon, Error, ResumeSession, SelectedCharacter, LastFinalizedCharacter;
     TArray<FRpgLobbyMember> Members;
     TArray<FRpgLobbyDungeon> Dungeons;
     bool bBusy = false;
@@ -46,6 +64,8 @@ public:
     void SetDraftRace(FString Value);
     void SetDraftClass(FString Value);
     void SetDraftBackground(FString Value);
+    void SetDraftScore(int32 Index, int32 Value);
+    void SetDraftChoice(FString Id, int32 Index, FString Ref);
     void ValidateDraft();
     void FinalizeDraft();
     void PlayCharacter(FString Id);

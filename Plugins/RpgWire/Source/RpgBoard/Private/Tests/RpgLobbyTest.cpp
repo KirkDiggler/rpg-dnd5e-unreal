@@ -17,6 +17,19 @@ RPG_LOBBY_TEST(FRpgLobbyDraftTest, "DraftAsksOnlyWhatValidationRequires")
     TestTrue(TEXT("nothing required"), Model.DraftFields().IsEmpty());
     return !HasAnyErrors();
 }
+RPG_LOBBY_TEST(FRpgLobbyChoicesTest, "DraftFormShowsTheChoicesTheEngineNames")
+{
+    FRpgLobbyDraft Draft;
+    Draft.Race = TEXT("RACE_HUMAN");
+    Draft.Races = {{{TEXT("RACE_HUMAN"), TEXT("Human")},
+        {{TEXT("human-languages"), TEXT("Bonus language"), TEXT("LANGUAGES"), 1, {{TEXT("ORC"), TEXT("Orc")}}}}}};
+    Draft.ReadRefusal(TEXT("draft is incomplete - missing: [name race selection or race choices ability scores] (progress: 0%)"));
+    TestEqual(TEXT("race choices live inside race"), Draft.VisibleChoices(TEXT("race")).Num(), 1);
+    TestTrue(TEXT("follows engine order"), Draft.Missing == TArray<FString>{TEXT("name"), TEXT("race"), TEXT("ability scores")});
+    Draft.ReadRefusal(TEXT("draft is incomplete - missing: [name ability scores] (progress: 0%)"));
+    TestTrue(TEXT("no race choices when the engine does not ask"), Draft.VisibleChoices(TEXT("race")).IsEmpty());
+    return !HasAnyErrors();
+}
 RPG_LOBBY_TEST(FRpgLobbyCharacterTest, "CharacterSelectListsCharacters")
 {
     auto* Lobby = NewObject<URpgLobby>();

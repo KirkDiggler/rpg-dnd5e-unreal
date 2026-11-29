@@ -17,7 +17,7 @@ void FRpgDnd5eUnrealModule::StartupModule()
             })));
     }
     for (const TCHAR* Verb : {TEXT("create"), TEXT("play"), TEXT("create-lobby"), TEXT("ready"),
-        TEXT("dungeon"), TEXT("start"), TEXT("shot"), TEXT("exit")})
+        TEXT("dungeon"), TEXT("start"), TEXT("shot"), TEXT("exit"), TEXT("choice"), TEXT("finalize"), TEXT("resume")})
     {
         const FString Name = FString(TEXT("rpg.lobby.")) + Verb;
         Commands.Add(IConsoleManager::Get().RegisterConsoleCommand(*Name, TEXT("Inject the corresponding lobby intent"),

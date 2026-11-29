@@ -12,19 +12,43 @@ namespace
     {
         return {Text(Item.id), Text(Item.name), Text(Item.class_ref), Text(Item.race_ref), Item.level};
     }
-    TArray<FRpgLobbyOption> OptionsOf(const std::vector<rpgwire::CharacterOptions::Item>& Options)
+    TArray<FRpgLobbyCatalogItem> OptionsOf(const std::vector<rpgwire::CharacterOptions::Item>& Options)
     {
-        TArray<FRpgLobbyOption> Out;
-        for (const auto& Option : Options) Out.Add({Text(Option.ref), Text(Option.name)});
+        TArray<FRpgLobbyCatalogItem> Out;
+        for (const auto& Option : Options)
+        {
+            FRpgLobbyCatalogItem Item{{Text(Option.ref), Text(Option.name)}, {}};
+            for (const auto& Choice : Option.choices)
+            {
+                FRpgLobbyChoice Group{Text(Choice.id), Text(Choice.name), Text(Choice.kind), Choice.count, {}};
+                for (const auto& Entry : Choice.options) Group.Options.Add({Text(Entry.ref), Text(Entry.name)});
+                Item.Choices.Add(MoveTemp(Group));
+            }
+            Out.Add(MoveTemp(Item));
+        }
         return Out;
     }
+    std::vector<rpgwire::DraftChoice> ChoicesOf(const FRpgLobbyDraft& Draft, const FString& Field)
+    {
+        std::vector<rpgwire::DraftChoice> Out;
+        for (const auto& Choice : Draft.VisibleChoices(Field))
+        {
+            const auto* Picks = Draft.Picks.Find(Choice.Id);
+            if (!Picks || Picks->IsEmpty()) continue;
+            rpgwire::DraftChoice Pick{Bytes(Choice.Id), Bytes(Choice.Kind), {}};
+            for (const auto& Ref : *Picks) if (!Ref.IsEmpty()) Pick.selections.push_back(Bytes(Ref));
+            if (!Pick.selections.empty()) Out.push_back(MoveTemp(Pick));
+        }
+        return Out;
+    }
+
 }
 
 struct URpgLobby::FWire
 {
     explicit FWire(const FRpgTarget& Target) : Client({Bytes(Target.Address), Bytes(Target.Player)}) {}
     rpgwire::Lobby Client;
-    TSharedPtr<grpc::ClientContext, ESPMode::ThreadSafe> Stream;
+    TSharedPtr<rpgwire::LobbySubscription, ESPMode::ThreadSafe> Stream;
 };
 
 FString FRpgLobbyModel::StartRefusal() const
@@ -38,8 +62,69 @@ FString FRpgLobbyModel::StartRefusal() const
 }
 TArray<FString> FRpgLobbyModel::DraftFields() const
 {
-    if (Draft.bValidationKnown) return Draft.Missing;
-    return {TEXT("name"), TEXT("race"), TEXT("class"), TEXT("background")};
+    return Draft.bValidationKnown ? Draft.Missing : TArray<FString>{TEXT("name"), TEXT("race"), TEXT("class"), TEXT("background"), TEXT("ability scores")};
+}
+
+void FRpgLobbyDraft::ReadRefusal(const FString& Words)
+{
+    // The existing engine response is prose. Recognize only the five spans
+    // it uses in its missing list, in the order it supplied them.
+    constexpr auto Marker = TEXT("missing: [");
+    const int32 Open = Words.Find(Marker);
+    if (Open == INDEX_NONE) return;
+    FString Remaining = Words.Mid(Open + FCString::Strlen(Marker));
+    const int32 Close = Remaining.Find(TEXT("]"));
+    if (Close == INDEX_NONE) return;
+    Remaining.LeftInline(Close);
+    TArray<FString> Fields;
+    TSet<FString> Nested;
+    while (!Remaining.IsEmpty())
+    {
+        Remaining.TrimStartInline();
+        const TCHAR* Field = nullptr;
+        for (const TCHAR* Candidate : {TEXT("name"), TEXT("race"), TEXT("class"), TEXT("background"), TEXT("ability scores")})
+        {
+            const int32 Length = FCString::Strlen(Candidate);
+            if (Remaining.StartsWith(Candidate, ESearchCase::CaseSensitive) &&
+                (Remaining.Len() == Length || FChar::IsWhitespace(Remaining[Length])))
+            {
+                Field = Candidate;
+                Remaining.RightChopInline(Length);
+                break;
+            }
+        }
+        if (!Field) return;
+        Fields.Add(Field);
+        const FString Choices = FString::Printf(TEXT(" selection or %s choices"), Field);
+        if (Remaining.RemoveFromStart(Choices, ESearchCase::CaseSensitive)) Nested.Add(Field);
+        Remaining.TrimStartInline();
+    }
+    Missing = MoveTemp(Fields);
+    ChoiceFields = MoveTemp(Nested);
+    bValidationKnown = true;
+}
+
+TArray<FRpgLobbyChoice> FRpgLobbyDraft::VisibleChoices(const FString& Field) const
+{
+    if (!ChoiceFields.Contains(Field)) return {};
+    const TArray<FRpgLobbyCatalogItem>* List = nullptr;
+    const FString* Ref = nullptr;
+    if (Field == TEXT("race")) { List = &Races; Ref = &Race; }
+    if (Field == TEXT("class")) { List = &Classes; Ref = &Class; }
+    if (Field == TEXT("background")) { List = &Backgrounds; Ref = &Background; }
+    if (!List) return {};
+    const auto* Item = List->FindByPredicate([Ref](const auto& Entry) { return Entry.Item.Ref == *Ref; });
+    return Item ? Item->Choices : TArray<FRpgLobbyChoice>{};
+}
+
+void FRpgLobbyDraft::ResetChoices(const FString& Field)
+{
+    for (const auto& Choice : VisibleChoices(Field))
+    {
+        if (Picks.Contains(Choice.Id)) continue;
+        auto& Selected = Picks.Add(Choice.Id);
+        for (int32 I = 0; I < Choice.Count && I < Choice.Options.Num(); ++I) Selected.Add(Choice.Options[I].Ref);
+    }
 }
 
 URpgLobby* URpgLobby::Create(UObject* Outer, FRpgTarget Target)
@@ -103,19 +188,29 @@ void URpgLobby::BeginCreate()
 {
     if (State.Screen != ERpgLobbyScreen::Characters) return;
     Run([Handle = Wire]() -> FApply {
-        std::string Id, Error, CatalogError;
+        std::string Id, Error, CatalogError, Refusal;
         rpgwire::CharacterOptions Options;
-        if (Handle->Client.CreateDraft(Id, Error)) Handle->Client.ListCharacterOptions(Options, CatalogError);
-        return [Id = Text(Id), Error = Text(Error), Options = MoveTemp(Options)](URpgLobby& Self) {
+        rpgwire::Character Created;
+        bool bFinalized = false;
+        if (Handle->Client.CreateDraft(Id, Error))
+        {
+            bFinalized = Handle->Client.FinalizeDraft(Id, Created, Refusal);
+            if (!bFinalized) Handle->Client.ListCharacterOptions(Options, CatalogError);
+        }
+        return [Id = Text(Id), Error = Text(Error), Words = Text(Refusal), bFinalized, Created = MoveTemp(Created), Options = MoveTemp(Options)](URpgLobby& Self) {
             if (Id.IsEmpty()) { Self.State.Error = Error; return; }
+            if (bFinalized) { Self.RefreshCharacters(); return; }
             Self.State.Draft = {};
             Self.State.Draft.Id = Id;
             Self.State.Draft.Races = OptionsOf(Options.races);
             Self.State.Draft.Classes = OptionsOf(Options.classes);
             Self.State.Draft.Backgrounds = OptionsOf(Options.backgrounds);
+            Self.State.Draft.ReadRefusal(Words);
+            Self.State.Draft.bScoresShown = Self.State.DraftFields().Contains(TEXT("ability scores"));
+            Self.State.Error = Words.IsEmpty() ? TEXT("The engine could not say why.") : Words;
             Self.State.Screen = ERpgLobbyScreen::Draft;
             UE_LOG(LogRpgPlay, Display, TEXT("LOBBY screen draft"));
-            Self.ValidateDraft();
+            UE_LOG(LogRpgPlay, Display, TEXT("LOBBY draft missing=%s"), *FString::Join(Self.State.DraftFields(), TEXT(",")));
         };
     });
 }
@@ -125,9 +220,45 @@ void URpgLobby::SetDraftField(FString FRpgLobbyDraft::* Field, FString Value)
     if (!State.bBusy && State.Screen == ERpgLobbyScreen::Draft) State.Draft.*Field = MoveTemp(Value);
 }
 void URpgLobby::SetDraftName(FString Value) { SetDraftField(&FRpgLobbyDraft::Name, MoveTemp(Value)); }
-void URpgLobby::SetDraftRace(FString Value) { SetDraftField(&FRpgLobbyDraft::Race, MoveTemp(Value)); }
-void URpgLobby::SetDraftClass(FString Value) { SetDraftField(&FRpgLobbyDraft::Class, MoveTemp(Value)); }
-void URpgLobby::SetDraftBackground(FString Value) { SetDraftField(&FRpgLobbyDraft::Background, MoveTemp(Value)); }
+void URpgLobby::SetDraftRace(FString Value)
+{
+    SetDraftField(&FRpgLobbyDraft::Race, MoveTemp(Value));
+    State.Draft.ResetChoices(TEXT("race"));
+    Publish();
+}
+void URpgLobby::SetDraftClass(FString Value)
+{
+    SetDraftField(&FRpgLobbyDraft::Class, MoveTemp(Value));
+    State.Draft.ResetChoices(TEXT("class"));
+    Publish();
+}
+void URpgLobby::SetDraftBackground(FString Value)
+{
+    SetDraftField(&FRpgLobbyDraft::Background, MoveTemp(Value));
+    State.Draft.ResetChoices(TEXT("background"));
+    Publish();
+}
+void URpgLobby::SetDraftScore(int32 Index, int32 Value)
+{
+    if (State.Screen == ERpgLobbyScreen::Draft && !State.bBusy && State.Draft.Scores.IsValidIndex(Index))
+        State.Draft.Scores[Index] = Value;
+}
+void URpgLobby::SetDraftChoice(FString Id, int32 Index, FString Ref)
+{
+    if (State.Screen != ERpgLobbyScreen::Draft || State.bBusy || Index < 0) return;
+    for (const auto& Field : State.DraftFields())
+    {
+        for (const auto& Choice : State.Draft.VisibleChoices(Field))
+        {
+            if (Choice.Id != Id || Index >= Choice.Count || !Choice.Options.ContainsByPredicate(
+                [&Ref](const auto& Option) { return Option.Ref == Ref; })) continue;
+            auto& Picks = State.Draft.Picks.FindOrAdd(Id);
+            if (Picks.Num() < Choice.Count) Picks.SetNum(Choice.Count);
+            Picks[Index] = MoveTemp(Ref);
+            return;
+        }
+    }
+}
 
 void URpgLobby::ValidateDraft()
 {
@@ -163,22 +294,30 @@ void URpgLobby::FinalizeDraft()
         const auto Id = Bytes(Draft.Id);
         std::string Error;
         rpgwire::Character Created;
-        const bool bSaved =
-            (Draft.Name.IsEmpty() || Client.UpdateDraftName(Id, Bytes(Draft.Name), Error)) &&
-            (Draft.Race.IsEmpty() || Client.UpdateDraftRace(Id, Bytes(Draft.Race), Error)) &&
-            (Draft.Class.IsEmpty() || Client.UpdateDraftClass(Id, Bytes(Draft.Class), Error)) &&
-            (Draft.Background.IsEmpty() || Client.UpdateDraftBackground(Id, Bytes(Draft.Background), Error)) &&
-            Client.FinalizeDraft(Id, Created, Error);
+        const auto FieldShown = [&Draft](const TCHAR* Field) { return !Draft.bValidationKnown || Draft.Missing.Contains(Field); };
+        std::array<int, 6> Scores{Draft.Scores[0], Draft.Scores[1], Draft.Scores[2], Draft.Scores[3], Draft.Scores[4], Draft.Scores[5]};
+        const bool bUpdated =
+            (!FieldShown(TEXT("name")) || Draft.Name.IsEmpty() || Client.UpdateDraftName(Id, Bytes(Draft.Name), Error)) &&
+            (!FieldShown(TEXT("race")) || Draft.Race.IsEmpty() || Client.UpdateDraftRace(Id, Bytes(Draft.Race), ChoicesOf(Draft, TEXT("race")), Error)) &&
+            (!FieldShown(TEXT("class")) || Draft.Class.IsEmpty() || Client.UpdateDraftClass(Id, Bytes(Draft.Class), ChoicesOf(Draft, TEXT("class")), Error)) &&
+            (!FieldShown(TEXT("background")) || Draft.Background.IsEmpty() || Client.UpdateDraftBackground(Id, Bytes(Draft.Background), ChoicesOf(Draft, TEXT("background")), Error)) &&
+            (!FieldShown(TEXT("ability scores")) || !Draft.bScoresShown || Client.UpdateAbilityScores(Id, Scores, Error));
+        const bool bSaved = bUpdated && Client.FinalizeDraft(Id, Created, Error);
         return [bSaved, Created = MoveTemp(Created), Words = Text(Error)](URpgLobby& Self) {
             if (!bSaved)
             {
                 Self.State.Error = Words.IsEmpty() ? TEXT("The engine could not say why.") : Words;
+                Self.State.Draft.ReadRefusal(Words);
+                Self.State.Draft.bScoresShown = Self.State.DraftFields().Contains(TEXT("ability scores"));
+                for (const auto& Field : Self.State.DraftFields()) Self.State.Draft.ResetChoices(Field);
+                UE_LOG(LogRpgPlay, Display, TEXT("LOBBY draft missing=%s"), *FString::Join(Self.State.DraftFields(), TEXT(",")));
                 UE_LOG(LogRpgPlay, Display, TEXT("LOBBY draft refused %s"), *Self.State.Error);
                 return;
             }
             Self.State.Draft = {};
             Self.State.Screen = ERpgLobbyScreen::Characters;
             Self.State.Characters.Add(CharacterOf(Created));
+            Self.State.LastFinalizedCharacter = Text(Created.id);
             UE_LOG(LogRpgPlay, Display, TEXT("LOBBY draft finalized %s"), *Text(Created.id));
             UE_LOG(LogRpgPlay, Display, TEXT("LOBBY screen character"));
             Self.RefreshCharacters();
@@ -261,9 +400,9 @@ void URpgLobby::EnterRoom(FString Id, FString Code, FString Host)
 
 void URpgLobby::WatchRoom()
 {
-    if (Wire->Stream) Wire->Stream->TryCancel();
+    if (Wire->Stream) Wire->Stream->Cancel();
     const auto Handle = Wire;
-    const auto Context = MakeShared<grpc::ClientContext, ESPMode::ThreadSafe>();
+    const auto Context = MakeShared<rpgwire::LobbySubscription, ESPMode::ThreadSafe>();
     Handle->Stream = Context;
     const TWeakObjectPtr<URpgLobby> Weak(this);
     rpgwire::LobbyRoom Room;
@@ -346,7 +485,7 @@ void URpgLobby::Leave()
         Handle->Client.LeaveLobby(Id, Error);
         return [Error = Text(Error)](URpgLobby& Self) {
             if (!Error.IsEmpty()) { Self.State.Error = Error; return; }
-            if (auto Context = MoveTemp(Self.Wire->Stream)) Context->TryCancel();
+            if (auto Context = MoveTemp(Self.Wire->Stream)) Context->Cancel();
             Self.State.LobbyId.Reset();
             Self.State.Screen = ERpgLobbyScreen::Entry;
             UE_LOG(LogRpgPlay, Display, TEXT("LOBBY screen entry"));
@@ -373,7 +512,7 @@ void URpgLobby::Close()
     bClosed = true;
     if (Wire && Wire->Stream)
     {
-        Wire->Stream->TryCancel();
+        Wire->Stream->Cancel();
         Wire->Stream.Reset();
     }
 }

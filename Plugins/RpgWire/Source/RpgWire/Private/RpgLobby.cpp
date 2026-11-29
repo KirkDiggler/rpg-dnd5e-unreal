@@ -28,7 +28,64 @@ bool Unary(std::shared_ptr<grpc::Channel> channel, std::unique_ptr<grpc::ClientC
     auto stub = Service::NewStub(channel);
     return Accepted((stub.get()->*method)(ctx.get(), request, &response), error);
 }
+CharacterOptions::Choice ReadChoice(const cpb::Choice& wire)
+{
+    CharacterOptions::Choice out{wire.id(), wire.description(), cpb::ChoiceCategory_Name(wire.choice_type()), wire.choose_count(), {}};
+    auto add = [&out](std::string name) {
+        if (!name.empty() && !name.ends_with("_UNSPECIFIED")) out.options.push_back({name, name});
+    };
+    for (const auto value : wire.skill_options().available()) add(cpb::Skill_Name(static_cast<cpb::Skill>(value)));
+    for (const auto value : wire.language_options().available()) add(cpb::Language_Name(static_cast<cpb::Language>(value)));
+    for (const auto value : wire.tool_options().available()) add(cpb::Tool_Name(static_cast<cpb::Tool>(value)));
+    for (const auto value : wire.fighting_style_options().available()) add(cpb::FightingStyle_Name(static_cast<cpb::FightingStyle>(value)));
+    for (const auto& ref : wire.spell_options().available_refs()) add(ref);
+    for (const auto& bundle : wire.equipment_options().bundles())
+        if (bundle.category_choices().empty()) out.options.push_back({bundle.id(), bundle.label()});
+    return out;
 }
+
+template<typename Entries>
+CharacterOptions::Item CatalogItem(std::string reference, std::string name, const Entries& entries)
+{
+    CharacterOptions::Item out{std::move(reference), std::move(name), {}};
+    for (const auto& item : entries) out.choices.push_back(ReadChoice(item));
+    return out;
+}
+
+bool WriteChoices(const std::vector<DraftChoice>& choices, cpb::ChoiceSource source,
+                  google::protobuf::RepeatedPtrField<cpb::ChoiceData>* out, std::string& error)
+{
+    for (const auto& choice : choices)
+    {
+        auto& wire = *out->Add();
+        cpb::ChoiceCategory kind;
+        if (!cpb::ChoiceCategory_Parse(choice.kind, &kind)) { error = "Unknown choice category: " + choice.kind; return false; }
+        wire.set_category(kind);
+        wire.set_source(source);
+        wire.set_choice_id(choice.id);
+        for (const auto& selection : choice.selections)
+        {
+            cpb::Skill skill;
+            cpb::Language language;
+            cpb::Tool tool;
+            cpb::FightingStyle style;
+            if (kind == cpb::CHOICE_CATEGORY_SKILLS && cpb::Skill_Parse(selection, &skill)) wire.mutable_skills()->add_skills(skill);
+            else if (kind == cpb::CHOICE_CATEGORY_LANGUAGES && cpb::Language_Parse(selection, &language)) wire.mutable_languages()->add_languages(language);
+            else if (kind == cpb::CHOICE_CATEGORY_TOOLS && cpb::Tool_Parse(selection, &tool)) wire.mutable_tools()->add_tools(tool);
+            else if (kind == cpb::CHOICE_CATEGORY_FIGHTING_STYLE && cpb::FightingStyle_Parse(selection, &style)) wire.mutable_fighting_style()->set_style(style);
+            else if (kind == cpb::CHOICE_CATEGORY_SPELLS || kind == cpb::CHOICE_CATEGORY_CANTRIPS) wire.mutable_spells()->add_spell_refs(selection);
+            else if (kind == cpb::CHOICE_CATEGORY_EQUIPMENT) { wire.set_option_id(selection); wire.mutable_equipment(); }
+            else { error = "Unsupported selection for " + choice.id + ": " + selection; return false; }
+        }
+    }
+    return true;
+}
+
+}
+LobbySubscription::LobbySubscription() : context_(std::make_unique<grpc::ClientContext>()) {}
+LobbySubscription::~LobbySubscription() = default;
+void LobbySubscription::Cancel() { context_->TryCancel(); }
+
 Lobby::Lobby(Options options)
     : options_(std::move(options)), channel_(grpc::CreateChannel(options_.address, grpc::InsecureChannelCredentials())) {}
 
@@ -68,7 +125,19 @@ bool Lobby::ListCharacterOptions(CharacterOptions& out, std::string& error)
         do
         {
             if (!CHARACTER_CALL(ListRaces)) return false;
-            for (const auto& item : res.races()) listed.races.push_back({cpb::Race_Name(item.race_id()), item.name()});
+            for (const auto& item : res.races())
+            {
+                auto range = CatalogItem(cpb::Race_Name(item.race_id()), item.name(), item.choices());
+                // Do not offer already-granted languages as a bonus choice.
+                for (const auto given : item.languages())
+                {
+                    const auto ref = cpb::Language_Name(static_cast<cpb::Language>(given));
+                    for (auto& choice : range.choices)
+                        if (choice.kind == "CHOICE_CATEGORY_LANGUAGES")
+                            std::erase_if(choice.options, [&ref](const auto& option) { return option.ref == ref; });
+                }
+                listed.races.push_back(std::move(range));
+            }
             req.set_page_token(res.next_page_token());
         } while (!req.page_token().empty());
     }
@@ -78,7 +147,7 @@ bool Lobby::ListCharacterOptions(CharacterOptions& out, std::string& error)
         do
         {
             if (!CHARACTER_CALL(ListClasses)) return false;
-            for (const auto& item : res.classes()) listed.classes.push_back({cpb::Class_Name(item.class_id()), item.name()});
+            for (const auto& item : res.classes()) listed.classes.push_back(CatalogItem(cpb::Class_Name(item.class_id()), item.name(), item.choices()));
             req.set_page_token(res.next_page_token());
         } while (!req.page_token().empty());
     }
@@ -88,7 +157,7 @@ bool Lobby::ListCharacterOptions(CharacterOptions& out, std::string& error)
         do
         {
             if (!CHARACTER_CALL(ListBackgrounds)) return false;
-            for (const auto& item : res.backgrounds()) listed.backgrounds.push_back({cpb::Background_Name(item.background_id()), item.name()});
+            for (const auto& item : res.backgrounds()) listed.backgrounds.push_back(CatalogItem(cpb::Background_Name(item.background_id()), item.name(), item.choices()));
             req.set_page_token(res.next_page_token());
         } while (!req.page_token().empty());
     }
@@ -112,8 +181,8 @@ bool Lobby::UpdateDraftName(const std::string& id, const std::string& name, std:
     req.set_name(name);
     return CHARACTER_CALL(UpdateName);
 }
-#define RPG_UPDATE_DRAFT(Field, Setter) \
-    bool Lobby::UpdateDraft##Field(const std::string& id, const std::string& ref, std::string& error) \
+#define RPG_UPDATE_DRAFT(Field, Setter, Choices, Source) \
+    bool Lobby::UpdateDraft##Field(const std::string& id, const std::string& ref, const std::vector<DraftChoice>& choices, std::string& error) \
     { \
         cpb::Field value; \
         if (!cpb::Field##_Parse(ref, &value)) { error = "Unknown " #Field " reference: " + ref; return false; } \
@@ -121,12 +190,24 @@ bool Lobby::UpdateDraftName(const std::string& id, const std::string& name, std:
         cpb::Update##Field##Response res; \
         req.set_draft_id(id); \
         req.Setter(value); \
+        if (!WriteChoices(choices, cpb::Source, req.Choices(), error)) return false; \
         return CHARACTER_CALL(Update##Field); \
     }
-RPG_UPDATE_DRAFT(Race, set_race)
-RPG_UPDATE_DRAFT(Class, set_class_)
-RPG_UPDATE_DRAFT(Background, set_background)
+RPG_UPDATE_DRAFT(Race, set_race, mutable_race_choices, CHOICE_SOURCE_RACE)
+RPG_UPDATE_DRAFT(Class, set_class_, mutable_class_choices, CHOICE_SOURCE_CLASS)
+RPG_UPDATE_DRAFT(Background, set_background, mutable_background_choices, CHOICE_SOURCE_BACKGROUND)
 #undef RPG_UPDATE_DRAFT
+
+bool Lobby::UpdateAbilityScores(const std::string& id, const std::array<int, 6>& scores, std::string& error)
+{
+    cpb::UpdateAbilityScoresRequest req;
+    cpb::UpdateAbilityScoresResponse res;
+    req.set_draft_id(id);
+    auto* value = req.mutable_ability_scores();
+    value->set_strength(scores[0]); value->set_dexterity(scores[1]); value->set_constitution(scores[2]);
+    value->set_intelligence(scores[3]); value->set_wisdom(scores[4]); value->set_charisma(scores[5]);
+    return CHARACTER_CALL(UpdateAbilityScores);
+}
 
 bool Lobby::ValidateDraft(const std::string& id, DraftValidation& out, std::string& error)
 {
@@ -236,9 +317,10 @@ bool Lobby::GetSeat(const std::string& character, std::string& session, std::str
     return true;
 }
 
-bool Lobby::StreamLobby(LobbyRoom room, grpc::ClientContext& context,
+bool Lobby::StreamLobby(LobbyRoom room, LobbySubscription& subscription,
                         const std::function<void(const LobbyRoom&, const std::string&)>& on_room, std::string& error)
 {
+    auto& context = *subscription.context_;
     context.AddMetadata("authorization", "Dev " + options_.player_id);
     lpb::StreamLobbyRequest req;
     req.set_lobby_id(room.id);

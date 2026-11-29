@@ -14,6 +14,7 @@
 #include "Widgets/Input/SButton.h"
 #include "Widgets/Input/SComboBox.h"
 #include "Widgets/Input/SEditableTextBox.h"
+#include "Widgets/Input/SNumericEntryBox.h"
 #include "Widgets/Layout/SBorder.h"
 #include "Widgets/Layout/SBox.h"
 #include "Widgets/Layout/SScrollBox.h"
@@ -390,17 +391,56 @@ void ARpgHud::SetLobby(URpgLobby* Lobby, const FRpgLobbyModel& Model)
         {
             FString Current;
             FSetter Set = nullptr;
-            const TArray<FRpgLobbyOption>* Options = nullptr;
+            const TArray<FRpgLobbyCatalogItem>* Options = nullptr;
             if (Field == TEXT("name")) { Current = Model.Draft.Name; Set = &URpgLobby::SetDraftName; }
             else if (Field == TEXT("race")) { Current = Model.Draft.Race; Set = &URpgLobby::SetDraftRace; Options = &Model.Draft.Races; }
             else if (Field == TEXT("class")) { Current = Model.Draft.Class; Set = &URpgLobby::SetDraftClass; Options = &Model.Draft.Classes; }
             else if (Field == TEXT("background")) { Current = Model.Draft.Background; Set = &URpgLobby::SetDraftBackground; Options = &Model.Draft.Backgrounds; }
+            if (Field == TEXT("ability scores"))
+            {
+                static const TCHAR* Labels[] = {TEXT("STR"), TEXT("DEX"), TEXT("CON"), TEXT("INT"), TEXT("WIS"), TEXT("CHA")};
+                const auto Scores = SNew(SHorizontalBox);
+                for (int32 Index = 0; Index < UE_ARRAY_COUNT(Labels); ++Index)
+                {
+                    Scores->AddSlot().FillWidth(1.f).Padding(1.f)
+                        [SNew(SVerticalBox)
+                            + SVerticalBox::Slot().AutoHeight()[Label(Labels[Index])]
+                            + SVerticalBox::Slot().AutoHeight()[SNew(SNumericEntryBox<int32>).MinDesiredValueWidth(25.f)
+                                .Value_Lambda([Weak, Index]() -> TOptional<int32> {
+                                    if (const auto* Owner = Weak.Get()) return Owner->Model().Draft.Scores[Index];
+                                    return {};
+                                }).OnValueChanged_Lambda([Weak, Index](int32 Value) {
+                                    if (auto* Owner = Weak.Get()) Owner->SetDraftScore(Index, Value);
+                                })]];
+                }
+                Add(Label(Field));
+                Add(Scores);
+                continue;
+            }
             if (!Set) continue;
             Add(Label(Field));
             const auto Pick = [Weak, Set](const FString& Value) { if (auto* Owner = Weak.Get()) (Owner->*Set)(Value); };
-            if (Options && !Options->IsEmpty()) Add(ComboBox(Field, Current, *Options, Pick));
-            else Add(SNew(SEditableTextBox).Text(FText::FromString(Current)).OnTextChanged_Lambda(
+            if (Options && !Options->IsEmpty())
+            {
+                TArray<FRpgLobbyOption> Items;
+                for (const auto& Option : *Options) Items.Add(Option.Item);
+                Add(ComboBox(Field, Current, Items, Pick));
+            }
+            else if (Field == TEXT("name")) Add(SNew(SEditableTextBox).Text(FText::FromString(Current)).OnTextChanged_Lambda(
                 [Pick](const FText& Value) { Pick(Value.ToString()); }));
+            else Add(SNew(SEditableTextBox).Text(FText::FromString(Current)).OnTextCommitted_Lambda(
+                [Pick](const FText& Value, ETextCommit::Type) { Pick(Value.ToString()); }));
+            for (const auto& Choice : Model.Draft.VisibleChoices(Field))
+            {
+                Add(Label(Choice.Name.IsEmpty() ? Choice.Id : Choice.Name));
+                const auto* Picks = Model.Draft.Picks.Find(Choice.Id);
+                if (Choice.Options.IsEmpty()) Add(Label(TEXT("The engine did not list choices for this field.")));
+                for (int32 Index = 0; Index < Choice.Count && !Choice.Options.IsEmpty(); ++Index)
+                    Add(ComboBox(TEXT("Choose"), Picks && Picks->IsValidIndex(Index) ? (*Picks)[Index] : FString(), Choice.Options,
+                        [Weak, Id = Choice.Id, Index](const FString& Ref) {
+                            if (auto* Owner = Weak.Get()) Owner->SetDraftChoice(Id, Index, Ref);
+                        }));
+            }
         }
         Add(Action(TEXT("CREATE"), [](URpgLobby& Owner) { Owner.FinalizeDraft(); }));
         Add(Action(TEXT("Back"), [](URpgLobby& Owner) { Owner.Leave(); }));
