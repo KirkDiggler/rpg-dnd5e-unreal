@@ -101,8 +101,11 @@ bool FSpeechCheck::RunTest(const FString& Parameters)
     mod->set_source("Charisma"); mod->set_value(2);
     rpgwire::Act out; rpgwire::ReadAct(wire, out);
     TestTrue(TEXT("disclosed check can be rendered without parsing the headline"), HasSpeechCheck(out));
+    speech->clear_speaker(); rpgwire::ReadAct(wire, out);
+    TestTrue(TEXT("an unidentified voice does not acquire a name or roll breakdown"),
+        out.subject_name.empty() && !out.check && out.roll_line == "someone rolled 6");
     speech->clear_roll(); rpgwire::ReadAct(wire, out);
-    TestFalse(TEXT("no previous check survives an absent roll"), HasSpeechCheck(out));
+    TestTrue(TEXT("no previous check survives an absent roll"), !out.check && out.roll_line.empty());
     return !HasAnyErrors();
 }
 template<class D> static bool KeepsOfferedLine(const D& wire)

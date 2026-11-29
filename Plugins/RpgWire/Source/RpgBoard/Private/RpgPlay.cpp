@@ -50,6 +50,7 @@ namespace
 {
     constexpr int kAttack = 1;
     constexpr int kMove = 2;
+    constexpr int kSpeak = 10;
     constexpr int kEndTurn = 3;
 
     FString Read(const std::string& Value) { return FString(UTF8_TO_TCHAR(Value.c_str())); }
@@ -181,6 +182,7 @@ struct URpgPlay::FAct
     FString Member;
     std::vector<rpgwire::Cell> Path;
     FString Arg;
+    rpgwire::SpeechLine Speech;
 };
 
 bool FRpgTarget::Parse(const FString& CommandLine, FRpgTarget& Out, FString& Why)
@@ -307,9 +309,8 @@ void URpgPlay::Join(const FRpgTarget& Target)
                         const auto* Target = FindIdentity(Roster, Read(Act.target));
                         Act.subject_name = Subject ? Subject->name : std::string{};
                         Act.target_name = Target ? Target->name : std::string{};
-                        FString Line = DescribeAct(Act, Owner->BuildPanel());
-                        UE_LOG(LogRpgPlay, Display, TEXT("EVENTS act id=%s %s"), *Read(Act.id), *Line);
-                        AppendEvent(Owner->Events, MoveTemp(Line));
+                        AppendEvent(*Owner->History, Act, Read(Owner->State->Options.member));
+                        UE_LOG(LogRpgPlay, Display, TEXT("EVENTS act id=%s %s"), *Read(Act.id), *DescribeAct(Act, {}));
                         if (Owner->bReady && Owner->OnPanel) Owner->OnPanel(Owner->BuildPanel());
                     });
                 },
@@ -320,7 +321,7 @@ void URpgPlay::Join(const FRpgTarget& Target)
                         if (auto* Owner = Weak.Get(); Owner && Owner->State && !Owner->bLeaving)
                         {
                             UE_LOG(LogRpgPlay, Display, TEXT("EVENTS restarted"));
-                            Owner->Events.Reset();
+                            Owner->History = MakeShared<TArray<FRpgStoryEntry>>();
                             if (Owner->bReady && Owner->OnPanel) Owner->OnPanel(Owner->BuildPanel());
                         }
                     });
@@ -576,7 +577,7 @@ bool URpgPlay::CanAct(const TCHAR* Input) const
 void URpgPlay::ClickCell(const FIntPoint& Cell)
 {
     if (!CanAct(TEXT("click"))) return;
-    if (ArmedVerb == kAttack) return;
+    if (ArmedVerb == kAttack || ArmedVerb == kSpeak) return;
     CancelSelection();
     const FIntPoint* Here = Board->CellOf(Read(State->Options.member));
     if (!Here || *Here == Cell)
@@ -595,6 +596,13 @@ void URpgPlay::ClickCell(const FIntPoint& Cell)
 void URpgPlay::ClickFigure(const FString& Member)
 {
     if (!CanAct(TEXT("click"))) return;
+    if (ArmedVerb == kSpeak)
+    {
+        SpeechTarget = Member;
+        LastWords = BuildPanel().Choices.IsEmpty() ? TEXT("No offered lines for this target") : TEXT("Choose a line");
+        PublishStatus();
+        return;
+    }
     CancelSelection();
     FAct Request;
     Request.Verb = kAttack;
@@ -636,7 +644,22 @@ void URpgPlay::SetActingFromTurn()
     Board->SetActing(Member);
 }
 
-void URpgPlay::CancelSelection() { ArmedVerb = 0; }
+void URpgPlay::CancelSelection()
+{
+    const bool bSpeech = ArmedVerb == kSpeak;
+    ArmedVerb = 0; SpeechTarget.Reset();
+    if (bSpeech) { LastWords.Reset(); PublishStatus(); }
+}
+
+void URpgPlay::ChooseLine(const FRpgLineChoice& Choice)
+{
+    if (!CanAct(TEXT("say")) || ArmedVerb != kSpeak || Choice.Member != SpeechTarget || !Choice.bEnabled) return;
+    if (!BuildPanel().Choices.Contains(Choice)) return; // stale menu, including changed revision or availability
+    FAct Request; Request.Verb = kSpeak; Request.Arg = Choice.Member + TEXT(" ") + Choice.Id;
+    Request.Speech = {Wire(Choice.Member), Wire(Choice.Id), Wire(Choice.Label), Choice.Revision, true};
+    CancelSelection();
+    Act(MoveTemp(Request));
+}
 void URpgPlay::CancelOrLeave() { if (ArmedVerb) CancelSelection(); else Leave(); }
 
 void URpgPlay::PressVerb(int32 Verb)
@@ -646,9 +669,10 @@ void URpgPlay::PressVerb(int32 Verb)
     if (!Panel.Verbs.ContainsByPredicate([Verb](const auto& Row) { return Row.Verb == Verb && Row.bEnabled; })) return;
     if (Verb == kEndTurn) EndTurn();
     else if (Verb == WaitVerb) Wait();
-    else if (Verb == kAttack)
+    else if (Verb == kAttack || Verb == kSpeak)
     {
-        ArmedVerb = Verb;
+        SpeechTarget.Reset(); ArmedVerb = Verb;
+        if (Verb == kSpeak) { LastWords = TEXT("Choose someone to speak to"); PublishStatus(); }
         if (Verb == kAttack) UE_LOG(LogRpgPlay, Display, TEXT("ARM attack"));
     }
 }
@@ -675,7 +699,7 @@ void URpgPlay::Act(FAct Request)
     if (TestAct) { TestAct(Request.Verb, Request.Member); return; }
 #endif
     bActing = true;
-    const TCHAR* Verb = Request.Verb == kAttack ? TEXT("attack") : Request.Verb == kMove ? TEXT("move") : Request.Verb == WaitVerb ? TEXT("wait") : TEXT("end-turn");
+    const TCHAR* Verb = Request.Verb == kAttack ? TEXT("attack") : Request.Verb == kMove ? TEXT("move") : Request.Verb == kSpeak ? TEXT("speak") : Request.Verb == WaitVerb ? TEXT("wait") : TEXT("end-turn");
     const FString Actor = Read(State->Options.member);
     UE_LOG(LogRpgPlay, Display, TEXT("VERB %s %s%s"), Verb, *Actor,
         *(Request.Arg.IsEmpty() ? FString() : TEXT(" ") + Request.Arg));
@@ -699,6 +723,10 @@ void URpgPlay::Act(FAct Request)
         {
             rpgwire::Swing Swing;
             Ok = Session.Attack(Options.session, Options.member, Wire(Request.Member), Declaration, &Swing, &Error);
+        }
+        else if (Request.Verb == kSpeak)
+        {
+            Ok = Session.Speak(Options.session, Options.member, Request.Speech, &Error);
         }
         else if (Request.Verb == WaitVerb)
         {
@@ -858,6 +886,7 @@ namespace
             switch (Row.verb)
             {
             case kAttack: Model.Verbs.Add({kAttack, TEXT("Attack"), Row.available, Why}); break;
+            case kSpeak: Model.Verbs.Add({kSpeak, TEXT("Say"), Row.available, Why}); break;
             case kEndTurn: End = {kEndTurn, TEXT("End Turn"), Row.available, Why, true}; break;
             default:
 #if !UE_BUILD_SHIPPING
@@ -884,7 +913,13 @@ FRpgPanelModel URpgPlay::BuildPanel() const
 {
     if (!State) return {};
     auto Model = MakePanel(State->Afforded_, TurnMember, Read(State->Options.member), State->Standing, Record, WaitReason);
-    Model.Events = Events;
+    Model.History = History;
+    if (ArmedVerb == kSpeak && !SpeechTarget.IsEmpty())
+        for (const auto& Row : State->Afforded_.declarations)
+            if (Row.verb == kSpeak)
+                for (const auto& Line : Row.lines)
+                    if (Read(Line.member) == SpeechTarget)
+                        Model.Choices.Add({SpeechTarget, Read(Line.id), Read(Line.text.empty() ? Line.id : Line.text), Line.revision, Row.available && Line.enabled});
     return Model;
 }
 

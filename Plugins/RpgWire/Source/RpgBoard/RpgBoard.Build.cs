@@ -9,7 +9,7 @@ public class RpgBoard : ModuleRules
         bEnableExceptions = false;
         bUseRTTI = false;
         PublicDependencyModuleNames.AddRange(new[] { "Core", "CoreUObject", "Engine", "InputCore", "RpgWire", "RpgClient" });
-        PrivateDependencyModuleNames.AddRange(new[] { "ProceduralMeshComponent", "Json", "Slate", "SlateCore" });
+        PrivateDependencyModuleNames.AddRange(new[] { "ProceduralMeshComponent", "Json", "Slate", "SlateCore", "UMG" });
 
         // Ahead of every source file, the generated contract included: see RpgPbGuard.h.
         ForceIncludeFiles.Add(Path.Combine(ModuleDirectory, "..", "RpgWire", "Private", "RpgPbGuard.h"));

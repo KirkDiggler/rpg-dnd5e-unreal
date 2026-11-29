@@ -9,6 +9,7 @@
 #include "HAL/IConsoleManager.h"
 #include "RpgLook.h"
 #include "RpgLobbyModel.h"
+#include "RpgHistoryView.h"
 #include "RpgPlay.h"
 #include "Styling/CoreStyle.h"
 #include "Widgets/Input/SButton.h"
@@ -71,11 +72,7 @@ void ARpgHud::SetPanel(const FRpgPanelModel& Model)
     if (bAttach) GEngine->GameViewport->AddViewportWidgetContent(Root.ToSharedRef(), 10);
 }
 
-void ARpgHud::SelectDebug(bool bDebug)
-{
-    bDebugSelected = bDebug && ShowRecord();
-    if (Panel) RebuildWidgets(*Panel);
-}
+bool ARpgHud::CloseHistory() { return HistoryView && HistoryView->CloseReader(); }
 
 void ARpgHud::RebuildWidgets(const FRpgPanelModel& Model)
 {
@@ -86,43 +83,24 @@ void ARpgHud::RebuildWidgets(const FRpgPanelModel& Model)
     FSlateFontInfo Font = FCoreStyle::Get().GetWidgetStyle<FTextBlockStyle>("NormalText").Font;
     Font.Size *= Scale;
     UE_LOG(LogRpgPlay, Display, TEXT("PANEL scale=%.2f"), Scale);
-    Rows->ClearChildren();
-    Buttons.Reset();
-    DebugTab.Reset();
+    if (!HistoryView) Root->AddSlot().HAlign(HAlign_Left).VAlign(VAlign_Top).Padding(18,70,18,0)
+        [SAssignNew(HistoryView, SRpgHistoryView, GetOwningPlayerController())];
     bRecordVisible = ShowRecord();
-    if (!bRecordVisible) bDebugSelected = false;
-
-    Rows->AddSlot().AutoHeight().Padding(0.f, 0.f, 0.f, 5.f)[SAssignNew(EventFrame, SVerticalBox)];
-    if (bRecordVisible)
-    {
-        EventFrame->AddSlot().AutoHeight()
-        [
-            SNew(SHorizontalBox)
-            + SHorizontalBox::Slot().AutoWidth()
-            [SNew(SButton).Text(FText::FromString(TEXT("History"))).IsEnabled(bDebugSelected)
-                .OnClicked_Lambda([this] { SelectDebug(false); return FReply::Handled(); })]
-            + SHorizontalBox::Slot().AutoWidth()
-            [SAssignNew(DebugTab, SButton).Text(FText::FromString(TEXT("Debug"))).IsEnabled(!bDebugSelected)
-                .OnClicked_Lambda([this] { SelectDebug(true); return FReply::Handled(); })]
-        ];
-    }
-    EventFrame->AddSlot().AutoHeight()
-    [SNew(SBox).MaxDesiredHeight(150.f)[SAssignNew(EventList, SScrollBox)]];
-    const auto& Lines = bDebugSelected ? Model.Record : Model.Events;
-    const int32 Start = bDebugSelected ? 0 : FMath::Max(0, Lines.Num() - 8);
-    VisibleEvents = bDebugSelected ? 0 : Lines.Num() - Start;
-    for (int32 Index = Start; Index < Lines.Num(); ++Index)
-    {
-        if (!bDebugSelected) UE_LOG(LogRpgPlay, Display, TEXT("EVENTS show %s"), *Lines[Index]);
-        EventList->AddSlot()[SNew(STextBlock).Font(Font).Text(FText::FromString(Lines[Index])).AutoWrapText(true)];
-    }
-    EventList->ScrollToEnd();
-
-    Rows->AddSlot().AutoHeight()[SAssignNew(Bar, SHorizontalBox)];
+    HistoryView->Sync(Model.History, Model.Record, bRecordVisible);
+    VisibleEvents = HistoryView->PreviewCount();
+    bNeedsRects = true;
     TArray<FString> Members;
     Model.Standing.GetKeys(Members);
     Members.Sort();
     for (FString& Member : Members) Member += Model.Standing.FindRef(Member) == 2 ? TEXT(": downed") : TEXT(": up");
+    const FString Standing = FString::Join(Members, TEXT(" · "));
+    if (Bar && CachedVerbs == Model.Verbs && CachedChoices == Model.Choices && CachedStatus == Status && CachedStanding == Standing) return;
+    CachedVerbs = Model.Verbs; CachedChoices = Model.Choices; CachedStatus = Status; CachedStanding = Standing;
+    Rows->ClearChildren(); Buttons.Reset();
+    for (const auto& Choice : Model.Choices)
+        Rows->AddSlot().AutoHeight()[SNew(SButton).IsEnabled(Choice.bEnabled).Text(FText::FromString(Choice.Label))
+            .OnClicked_Lambda([Weak=Play, Choice]{ if (auto* Target = Weak.Get()) Target->ChooseLine(Choice); return FReply::Handled(); })];
+    Rows->AddSlot().AutoHeight()[SAssignNew(Bar, SHorizontalBox)];
     Bar->AddSlot().FillWidth(1.f).VAlign(VAlign_Center).Padding(0.f, 0.f, 8.f, 0.f)
     [
         SNew(SVerticalBox)
@@ -160,7 +138,7 @@ bool ARpgHud::PointerIsOverPanel(const FVector2D& ScreenPos) const
         const FBox2D Area = PanelArea(Widget);
         return Area.bIsValid && Area.IsInsideOrOn(ScreenPos);
     };
-    return Root && ((Bar && Contains(*Bar)) || (EventList && Contains(*EventList)));
+    return Root && ((Bar && Contains(*Bar)) || (HistoryView && Contains(*HistoryView)) || (Rows && Contains(*Rows)));
 }
 
 void ARpgHud::LogPanelRects() const
@@ -197,7 +175,7 @@ void ARpgHud::LogPanelRects() const
         }
     }
     if (Bar) LogArea(*Bar, false, 0);
-    if (EventList) LogArea(*EventList, true, VisibleEvents);
+    if (HistoryView) { LogArea(*HistoryView, true, VisibleEvents); HistoryView->LogPreview(); }
     for (const auto& Entry : Buttons)
     {
         const auto& Geometry = Entry.Value->GetCachedGeometry();
@@ -231,10 +209,8 @@ void ARpgHud::EndPlay(const EEndPlayReason::Type Reason)
     ClearLobby();
     Root.Reset();
     Rows.Reset();
-    EventFrame.Reset();
-    EventList.Reset();
+    HistoryView.Reset();
     Bar.Reset();
-    DebugTab.Reset();
     Buttons.Reset();
     Super::EndPlay(Reason);
 }
@@ -265,8 +241,8 @@ bool FBarBottomTest::RunTest(const FString& Parameters)
     const auto& Slot = static_cast<const SOverlay::FOverlaySlot&>(Hud->Root->GetChildren()->GetSlotAt(0));
     TestTrue(TEXT("bar parent anchored bottom"), Slot.GetVerticalAlignment() == VAlign_Bottom);
     const auto* Children = Hud->Rows->GetChildren();
-    TestTrue(TEXT("log comes before bar"), Children->Num() == 2 &&
-        &Children->GetChildAt(0).Get() == Hud->EventFrame.Get() && &Children->GetChildAt(1).Get() == Hud->Bar.Get());
+    TestTrue(TEXT("history has its own overlay outside the bar"), Children->Num() == 1 && Hud->HistoryView.IsValid() &&
+        &Children->GetChildAt(0).Get() == Hud->Bar.Get());
     World->DestroyWorld(false);
     return !HasAnyErrors();
 }
@@ -280,10 +256,10 @@ bool FPanelDebugTabTest::RunTest(const FString& Parameters)
     const int32 Saved = Record->GetInt();
     Record->Set(0);
     Hud->RebuildWidgets({});
-    TestFalse(TEXT("no Debug tab with cvar off"), Hud->DebugTab.IsValid());
+    TestFalse(TEXT("no Debug tab with cvar off"), Hud->bRecordVisible);
     Record->Set(1);
     Hud->RebuildWidgets({});
-    TestTrue(TEXT("Debug tab created with cvar on"), Hud->DebugTab.IsValid());
+    TestTrue(TEXT("Debug is offered in the reader with cvar on"), Hud->bRecordVisible);
     Record->Set(Saved);
     World->DestroyWorld(false);
     return !HasAnyErrors();
