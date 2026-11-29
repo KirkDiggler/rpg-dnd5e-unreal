@@ -18,3 +18,8 @@ Slice [rpg-project#1334](https://github.com/KirkDiggler/rpg-project/issues/1334)
 ## Mistaken
 
 - The first debug pass handled figure and option commands without registering them; registering them in the game module lets the castle gate exercise both inputs — [castle gate](https://github.com/KirkDiggler/rpg-project/issues/1334#4-path).
+
+## Operator fix round
+
+- A Slate press reached the original button, but a panel refresh replaced the button before release and the click count stayed zero; retaining row widgets preserves the capture. The disabled Help slot consumes the panel click without arming or sending it — [operator fix contract](https://github.com/KirkDiggler/rpg-project/issues/1334#issuecomment-7252929882).
+- The frame and action bar share an overlay slot's rectangle, the events are outside that rectangle, and the HUD oracle checks the box draw and both rectangles rather than inferring them from texture color alone — [operator fix contract](https://github.com/KirkDiggler/rpg-project/issues/1334#issuecomment-7252929882).

@@ -102,7 +102,7 @@ def hud_assets(frame, filename):
                 offered.clear()
             if verb := re.search(r'\bAFFORD activate (.+) enabled=([01])', line):
                 offered[verb[1]] = verb[2] == '1'
-            if rect := re.search(r'\bPANEL skin-border ((?:-?\d+ ?){4})$', line.rstrip()):
+            if rect := re.search(r'\bPANEL skin-border ((?:-?\d+ ?){4}) box=1$', line.rstrip()):
                 border = tuple(map(int, rect[1].split()))
     return set(), {}, None
 
@@ -133,9 +133,9 @@ def special(image, subjects, buttons, level, settled, bar, events, described, sh
             special(image, subjects, buttons, level, settled, bar, events, described, shown, waited,
                     ['panel', label], hud) for label, enabled in offered.items() if enabled)
     if mode == 'skin':
-        return (skin == {'border', 'button'} and name in buttons and border is not None and
-                in_frame(image, border) and warm_pixels(image, (border[0], border[1], border[2], border[1] + 9)) >= 20 and
-                warm_pixels(image, buttons[name][0]) >= 20)
+        return (skin == {'border', 'button'} and name in buttons and border is not None and border == bar
+                and events is not None and events[0][3] <= border[1] and in_frame(image, border)
+                and warm_pixels(image, border) >= 20 and warm_pixels(image, buttons[name][0]) >= 20)
     if mode == 'panel' and name in buttons:
         rect, enabled = buttons[name]
         return (enabled and bottom_third(image, bar) and bottom_third(image, rect)
@@ -180,14 +180,16 @@ def pointer_gate(log, action):
     if rect[5] != down[1] or abs((l+r)/2 - coords[0]) > 1 or abs((t+h)/2 - coords[1]) > 1:
         return False
     after = events[b+1:]
-    wanted = {'say': 'ARM say', 'activate': 'VERB activate Dodge '} .get(action)
-    if wanted:
+    if action != 'help':
+        wanted = 'ARM say' if action == 'say' else 'VERB activate Dodge '
         hits = [i for i, row in enumerate(events) if row.startswith(wanted)]
-        return down[1] == '1' and len(hits) == 1 and hits[0] > b and not any(
-            row.startswith('REFUSED activate ') for row in after) if action == 'activate' else down[1] == '1' and len(hits) == 1 and hits[0] > b
-    after = after[:next((i for i, row in enumerate(after) if row.startswith('VERB move ') or row.startswith('POINTER down ')), len(after))]
-    return down[1] == '0' and bool(down[4]) and not any(
-        row.startswith(('ARM ', 'VERB ', 'WORLD pointer ')) for row in events[a+1:b] + after)
+        if down[1] != '1' or len(hits) != 1 or hits[0] <= b:
+            return False
+        return action == 'say' or (any(row.startswith('BEAT activated ') for row in after)
+                                    and not any(row.startswith('REFUSED activate ') for row in after))
+    boundary = next((i for i, row in enumerate(after) if row.startswith('POINTER down ')), len(after))
+    return down[1] == '0' and bool(down[4]) and down[4] == up[4] and not any(
+        row.startswith(('ARM ', 'VERB ', 'WORLD pointer ')) for row in events[a+1:b] + after[:boundary])
 
 
 def main():

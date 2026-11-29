@@ -242,7 +242,11 @@ an enabled line sends the option ID and revision exactly as offered.
 every top-level native Content directory and the generated manifest from the
 private store. The HUD uses the mounted manifest to resolve its border and
 button textures and Grenze typeface. Without the mount, the same controls
-keep the Slate placeholder appearance. Do not commit the mount or frames.
+keep the Slate placeholder appearance. The event list sits above the frame;
+buttons retain Slate capture while the panel refreshes. The castle gate sends
+real pointer events to Say, Dodge and the withheld Help row. Run at the other
+reference size with `RPG_PLAY_RES_X=1920 RPG_PLAY_RES_Y=1080 scripts/play.sh castle`.
+Do not commit the mount or frames.
 
 ## Rules this repository keeps
 

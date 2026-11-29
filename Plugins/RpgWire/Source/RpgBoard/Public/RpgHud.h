@@ -8,6 +8,7 @@ class SWidget;
 class SVerticalBox;
 class SButton;
 class STextBlock;
+class SBox;
 class SBorder;
 class UTexture2D;
 class UFont;
@@ -45,6 +46,7 @@ private:
     FString LobbyRectName, JoinCodeInput;
     TSharedPtr<SVerticalBox> Rows;
     TSharedPtr<SBorder> PanelBorder;
+    TSharedPtr<SOverlay> BarLayer;
     FSlateBrush SkinBorder;
     FButtonStyle SkinButtons;
     UPROPERTY() TObjectPtr<UTexture2D> BorderTexture;
@@ -61,6 +63,7 @@ private:
     {
         TSharedPtr<SButton> Button;
         TSharedPtr<STextBlock> Text;
+        TSharedPtr<SBox> Plaque;
         FString Id;
     };
     TMap<FString, FActionWidget> ActionWidgets;

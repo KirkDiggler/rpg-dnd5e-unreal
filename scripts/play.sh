@@ -98,12 +98,14 @@ mkdir -p "$OUT"
 EDITOR=("$UE_ROOT/Engine/Binaries/Linux/UnrealEditor-Cmd" "$ROOT/RpgDnd5eUnreal.uproject"
   /Engine/Maps/Entry -game -NoSound -stdout -FullStdOutLogOutput
   "-RpgAddr=$ADDR" "-RpgSession=$SESSION" "-RpgMember=$MEMBER" "-RpgPlayer=$PLAYER")
+WIDTH="${RPG_PLAY_RES_X:-1280}"
+HEIGHT="${RPG_PLAY_RES_Y:-720}"
 RESULT=0
 if [ "$MODE" = --play ]; then
   LOG="$OUT/$SCENARIO-play.log"
   PLAYFRAME="$OUT/$SCENARIO-play.png"
   if [ -e "$PLAYFRAME" ]; then unlink "$PLAYFRAME"; fi
-  "${EDITOR[@]}" -windowed -ResX=1280 -ResY=720 "-RpgShotOnJoin=$PLAYFRAME" > "$LOG" 2>&1 || RESULT=$?
+  "${EDITOR[@]}" -windowed "-ResX=$WIDTH" "-ResY=$HEIGHT" "-RpgShotOnJoin=$PLAYFRAME" > "$LOG" 2>&1 || RESULT=$?
 else
   # A prior run must not stand in for a frame this run actually produced.
   if [ -e "$FRAME" ]; then unlink "$FRAME"; fi
@@ -119,7 +121,7 @@ else
   fi
   if [ "$SCENARIO" = castle ]; then COMMANDS="$ACTS,rpg.play.exit @$EXIT_AT";
   else COMMANDS="${ACTS:+$ACTS,}rpg.play.shot '$FRAME' @$((EXIT_AT - 1)),rpg.play.exit @$EXIT_AT"; fi
-  timeout --kill-after=5s 90s "${EDITOR[@]}" -RenderOffscreen -ResX=1280 -ResY=720 -unattended "-ExecCmds=$COMMANDS" > "$LOG" 2>&1 || RESULT=$?
+  timeout --kill-after=5s 90s "${EDITOR[@]}" -RenderOffscreen "-ResX=$WIDTH" "-ResY=$HEIGHT" -unattended "-ExecCmds=$COMMANDS" > "$LOG" 2>&1 || RESULT=$?
 fi
 
 FAILS=0
