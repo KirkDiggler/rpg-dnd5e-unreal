@@ -5,6 +5,8 @@
 
 class ARpgBoard;
 class URpgPlay;
+class URpgLobby;
+struct FRpgTarget;
 
 UCLASS()
 class ARpgGameMode final : public AGameModeBase
@@ -22,6 +24,10 @@ public:
 private:
     void SetStatus(const FString& Line) const;
     void Left();
+    void OpenLobby();
+    void Seat(const FRpgTarget& Target);
+    void InjectLobby(const FString& Command, const TArray<FString>& Args);
+    UPROPERTY() TObjectPtr<URpgLobby> Lobby;
     UPROPERTY() TObjectPtr<ARpgBoard> Board;
     UPROPERTY() TObjectPtr<URpgPlay> Play;
     bool bReady = false;

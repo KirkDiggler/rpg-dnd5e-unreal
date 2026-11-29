@@ -10,9 +10,11 @@
 #include "Misc/App.h"
 #include "Misc/CommandLine.h"
 #include "Misc/Paths.h"
+#include "Misc/Parse.h"
 #include "RpgBoard.h"
 #include "RpgDnd5eUnreal.h"
 #include "RpgHud.h"
+#include "RpgLobbyModel.h"
 #include "RpgPlay.h"
 #include "RpgPlayerController.h"
 #include "UnrealClient.h"
@@ -25,10 +27,10 @@ namespace
 {
     void TakeShot(UWorld* World, ARpgBoard* Board, const FString& Path, bool bShowUI = false)
     {
-        if (!World || !IsValid(Board) || FApp::IsNullRHIRequested() || FPaths::IsRelative(Path)) return;
+        if (!World || FApp::IsNullRHIRequested() || FPaths::IsRelative(Path)) return;
         APlayerController* Controller = World->GetFirstPlayerController();
         TArray<FRpgShotSubject> Subjects;
-        Board->ShotSubjects(Subjects);
+        if (IsValid(Board)) Board->ShotSubjects(Subjects);
         int32 Width = 0, Height = 0, FloorSamples = 0;
         if (Controller) Controller->GetViewportSize(Width, Height);
         TArray<FBox2D> Footprints;
@@ -83,12 +85,53 @@ void ARpgGameMode::StartPlay()
     Super::StartPlay();
     FRpgTarget Target;
     FString Why;
-    if (!FRpgTarget::Parse(FCommandLine::Get(), Target, Why))
+    if (FRpgTarget::Parse(FCommandLine::Get(), Target, Why)) Seat(Target);
+    else if (FParse::Param(FCommandLine::Get(), TEXT("RpgSession")) ||
+        FString(FCommandLine::Get()).Contains(TEXT("-RpgSession=")) ||
+        FString(FCommandLine::Get()).Contains(TEXT("-RpgMember=")))
     {
         SetStatus(Why);
         UE_LOG(LogRpgPlay, Display, TEXT("PLAY refused %s"), *Why);
-        return;
     }
+    else OpenLobby();
+}
+
+void ARpgGameMode::OpenLobby()
+{
+    const auto* PC = GetWorld()->GetFirstPlayerController();
+    auto* Hud = PC ? Cast<ARpgHud>(PC->GetHUD()) : nullptr;
+    if (!Hud) return;
+    FRpgTarget Target;
+    Target.Address = FPlatformMisc::GetEnvironmentVariable(TEXT("RPG_LOBBY_ADDR"));
+    Target.Player = FPlatformMisc::GetEnvironmentVariable(TEXT("RPG_LOBBY_PLAYER"));
+    Target.ShotOnJoin = FPlatformMisc::GetEnvironmentVariable(TEXT("RPG_LOBBY_PLAY_SHOT"));
+    if (Target.Address.IsEmpty()) Target.Address = TEXT("127.0.0.1:50151");
+    if (Target.Player.IsEmpty()) Target.Player = TEXT("player-alice");
+    Lobby = URpgLobby::Create(this, MoveTemp(Target));
+    const TWeakObjectPtr<ARpgGameMode> Weak(this);
+    Lobby->OnLobby = [Weak](const FRpgLobbyModel& Model) {
+        if (auto* Mode = Weak.Get())
+            if (const auto* Controller = Mode->GetWorld()->GetFirstPlayerController())
+                if (auto* CurrentHud = Cast<ARpgHud>(Controller->GetHUD())) CurrentHud->SetLobby(Mode->Lobby, Model);
+    };
+    Lobby->OnSeat = [Weak](const FRpgTarget& Seated) { if (auto* Mode = Weak.Get()) Mode->Seat(Seated); };
+    if (auto* Controller = GetWorld()->GetFirstPlayerController())
+    {
+        Controller->bShowMouseCursor = true;
+        FInputModeGameAndUI Input;
+        Input.SetHideCursorDuringCapture(false);
+        Controller->SetInputMode(Input);
+    }
+    UE_LOG(LogRpgPlay, Display, TEXT("LOBBY screen character"));
+    GameModule().Ready(this);
+    Lobby->RefreshCharacters();
+}
+
+void ARpgGameMode::Seat(const FRpgTarget& Target)
+{
+    if (Play) return;
+    if (const auto* PC = GetWorld()->GetFirstPlayerController())
+        if (auto* Hud = Cast<ARpgHud>(PC->GetHUD())) Hud->ClearLobby();
 
     UWorld* World = GetWorld();
     if (ADirectionalLight* Sun = World->SpawnActor<ADirectionalLight>(FVector(0.0, 0.0, 500.0), FRotator(-48.0, 32.0, 0.0)))
@@ -118,7 +161,7 @@ void ARpgGameMode::StartPlay()
                 Controller->Adopt(Mode->Board, Mode->Play);
                 Controller->ConsoleCommand(TEXT("ShowFlag.Tonemapper 0"));
             }
-            GameModule().Ready(Mode);
+            if (!Mode->Lobby) GameModule().Ready(Mode);
         },
         [Weak] { if (ARpgGameMode* Mode = Weak.Get()) Mode->Left(); });
     Play->OnPanel = [Weak](const FRpgPanelModel& Model)
@@ -168,7 +211,8 @@ void ARpgGameMode::Left()
 
 void ARpgGameMode::EndPlay(const EEndPlayReason::Type Reason)
 {
-    if (bReady) GameModule().NotReady(this);
+    if (Lobby) Lobby->Close();
+    if (bReady || Lobby) GameModule().NotReady(this);
     bReady = false;
     Super::EndPlay(Reason);
 }
@@ -176,11 +220,16 @@ void ARpgGameMode::EndPlay(const EEndPlayReason::Type Reason)
 void ARpgGameMode::Tick(float DeltaSeconds)
 {
     Super::Tick(DeltaSeconds);
-    if (bReady) GameModule().Pump(this);
+    if (bReady || Lobby) GameModule().Pump(this);
 }
 
 void ARpgGameMode::Inject(const FString& Command, const TArray<FString>& Args)
 {
+    if (Command.StartsWith(TEXT("lobby-")) && Lobby && !Play)
+    {
+        InjectLobby(Command.Mid(6), Args);
+        return;
+    }
     if (!bReady || !Play || !Board) return;
     auto* Controller = Cast<ARpgPlayerController>(GetWorld()->GetFirstPlayerController());
     if (Command == TEXT("click") && Args.Num() == 2 && Controller)
@@ -231,4 +280,33 @@ void ARpgGameMode::Inject(const FString& Command, const TArray<FString>& Args)
     {
         TakeShot(GetWorld(), Board, Args[0], Args.Num() == 2);
     }
+}
+
+void ARpgGameMode::InjectLobby(const FString& Command, const TArray<FString>& Args)
+{
+    if (Command == TEXT("create"))
+    {
+        // The delayed scenario runs the same draft intents as the form.
+        if (Args.IsEmpty()) Lobby->BeginCreate();
+        else if (Args.Num() == 3 || Args.Num() == 4)
+        {
+            Lobby->SetDraftName(Args[0]);
+            Lobby->SetDraftRace(Args[1]);
+            Lobby->SetDraftClass(Args[2]);
+            if (Args.Num() == 4) Lobby->SetDraftBackground(Args[3]);
+            Lobby->FinalizeDraft();
+        }
+    }
+    else if (Command == TEXT("play"))
+    {
+        const auto& Characters = Lobby->Model().Characters;
+        if (Args.IsEmpty() && !Characters.IsEmpty()) Lobby->PlayCharacter(Characters.Last().Id);
+        else if (Args.Num() == 1) Lobby->PlayCharacter(Args[0]);
+    }
+    else if (Command == TEXT("create-lobby") && Args.IsEmpty()) Lobby->CreateLobby();
+    else if (Command == TEXT("ready") && Args.IsEmpty()) Lobby->SetReady(true);
+    else if (Command == TEXT("dungeon") && Args.Num() == 1) Lobby->ChooseDungeon(Args[0]);
+    else if (Command == TEXT("start") && Args.IsEmpty()) Lobby->Start();
+    else if (Command == TEXT("shot") && Args.Num() == 1) TakeShot(GetWorld(), Board, Args[0], true);
+    else if (Command == TEXT("exit") && Args.IsEmpty()) Left();
 }
