@@ -109,6 +109,11 @@ private:
     struct FState;
     struct FAct;
     struct FViewFrame;
+    struct FLayoutFrame;
+    void RefreshLayout(const FLayoutFrame& Frame);
+    void QueueFloor(const FString& Id, TArray<FIntPoint> Cells);
+    void ReleaseFloor();
+    friend class FRpgFloorLandingsTest;
     void AcceptViewRead(const FString& Ahead, uint64 Boundary, FViewFrame Frame);
     void QueueView(uint64 Boundary, FViewFrame Frame);
     friend class FRpgPatrolLandingTest;

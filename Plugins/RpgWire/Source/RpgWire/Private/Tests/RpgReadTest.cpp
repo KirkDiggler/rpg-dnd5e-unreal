@@ -23,6 +23,28 @@ bool FRpgReadMemberTest::RunTest(const FString& Parameters)
     return !HasAnyErrors();
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FRpgReadFloorTest, "RpgWire.Read.FloorDiscoveryCarriesCellsAndWhoseKnowledgeItIs", EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FRpgReadFloorTest::RunTest(const FString& Parameters)
+{
+    namespace v2 = dnd5e::api::session::v1alpha2;
+    v2::Act wire;
+    auto* p = wire.mutable_perception(); p->set_sense(v2::SENSE_CELLS); p->mutable_observer()->set_id("me");
+    auto* cell = p->mutable_cells()->add_regions()->add_cells(); cell->set_x(-4); cell->set_y(10);
+    p->mutable_cells()->add_scenery()->set_x(1);
+    rpgwire::Act out; rpgwire::ReadAct(wire, out);
+    const std::vector<rpgwire::Cell> expected{{-4,10},{1,0}};
+    TestTrue(TEXT("region floor and scenery are carried with the personal observation"), out.floor && out.floor->IsOwn("me") && out.floor->cells == expected);
+    p->mutable_observer()->set_id("friend"); wire.mutable_perceived()->add_via()->set_id("friend");
+    rpgwire::ReadAct(wire, out);
+    TestTrue(TEXT("shared carries provenance but grants no floor, even by observer match alone"), out.floor && out.floor->via == std::vector<std::string>{"friend"} && !out.floor->IsOwn("me") && !out.floor->IsOwn("friend"));
+    wire.clear_perceived(); rpgwire::ReadAct(wire, out);
+    TestTrue(TEXT("a different observer is never personal knowledge"), out.floor && !out.floor->IsOwn("me"));
+    p->clear_cells(); p->set_sense(v2::SENSE_REVEAL); p->mutable_revealed()->add_cells()->set_y(8);
+    rpgwire::ReadAct(wire, out);
+    TestTrue(TEXT("a secret's disclosed floor is not lost"), out.floor && out.floor->cells == std::vector<rpgwire::Cell>{{0,8}});
+    return !HasAnyErrors();
+}
+
 // An absent field is observably different from a carried empty ref.
 template <typename T>
 static bool HasExactAppearance(const T& Member, const char* Expected)

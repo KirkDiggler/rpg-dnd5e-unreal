@@ -148,6 +148,14 @@ namespace
     }
 }
 
+struct URpgPlay::FLayoutFrame
+{
+    TArray<FIntPoint> Cells;
+    FIntPoint Start;
+    TArray<FRpgWall> Walls;
+    int32 Placed;
+};
+
 struct URpgPlay::FViewFrame
 {
     std::vector<rpgwire::Sighting> Rows;
@@ -175,6 +183,10 @@ struct URpgPlay::FState
     uint64 NextViewVersion = 0;
     TOptional<uint64> SightBoundary;
     FString RecordCursor, AwaitRecord;
+    struct FWalkCut { FString Id; uint64 Landing; };
+    struct FFloorBatch { FString Id; TArray<FIntPoint> Cells; };
+    TArray<FWalkCut> WalkCuts; // only steps that can still affect presentation
+    TArray<FFloorBatch> FloorAhead;
     TArray<FRpgWall> Walls;
     TMap<FString, TPair<FString, bool>> Words;
     TMap<FString, int32> Standing;
@@ -323,6 +335,12 @@ void URpgPlay::Join(const FRpgTarget& Target)
                     {
                         URpgPlay* Owner = Weak.Get();
                         if (!Owner || !Owner->State || Owner->bLeaving) return;
+                        if (Act.floor && Act.floor->IsOwn(Owner->State->Options.member))
+                        {
+                            TArray<FIntPoint> Cells;
+                            for (const auto& Cell : Act.floor->cells) Cells.Emplace(Cell.first, Cell.second);
+                            Owner->QueueFloor(Read(Act.id), MoveTemp(Cells));
+                        }
                         // Use the current roster, including names newly admitted by sight.
                         const auto& Roster = Owner->State->Identities;
                         const auto* Subject = FindIdentity(Roster, Read(Act.subject));
@@ -436,6 +454,7 @@ void URpgPlay::TryReady()
     Board->MoveMarkerTo(TurnMember);
     bJoining = false;
     bReady = true;
+    ReleaseFloor();
     RefreshView();
     RefreshBoard();
     ReportAfford(State->Afforded_);
@@ -506,6 +525,8 @@ void URpgPlay::AcceptBeat(const FString& Beat, const FString& Fields, const FStr
             if (Step.kind != FMotionStep::Kind::Walk || Step.member == Read(State->Options.member))
             {
                 Board->Enqueue({Step});
+                if (Step.kind == FMotionStep::Kind::Walk)
+                    State->WalkCuts.Add({State->RecordCursor, Board->WalkQueued});
                 continue;
             }
             const TWeakObjectPtr<URpgPlay> Weak(this);
@@ -516,6 +537,7 @@ void URpgPlay::AcceptBeat(const FString& Beat, const FString& Fields, const FStr
                     Play->Board->Enqueue({Step});
             });
         }
+        ReleaseFloor();
         RefreshBoard();
         PublishStatus();
     }
@@ -585,9 +607,7 @@ void URpgPlay::RefreshBoard()
             }
             if (GotAtlas)
             {
-                Play->Board->BuildFloor(Cells, Start);
-                UE_LOG(LogRpgPlay, Display, TEXT("ATLAS cells=%d placed=%d"), Cells.Num(), static_cast<int32>(Placed));
-                Play->Board->BuildWalls(Walls);
+                Play->RefreshLayout({MoveTemp(Cells), Start, MoveTemp(Walls), static_cast<int32>(Placed)});
             }
             if (!RosterWhy.IsEmpty() || !AtlasWhy.IsEmpty())
             {
@@ -598,6 +618,51 @@ void URpgPlay::RefreshBoard()
             Play->RefreshBoard();
         });
     });
+}
+
+void URpgPlay::RefreshLayout(const FLayoutFrame& Frame)
+{
+    // The opening atlas seeds the floor. A refresh is a latest-state read,
+    // never a source of new floor while this seat is playing its story.
+    UE_LOG(LogRpgPlay, Display, TEXT("ATLAS cells=%d placed=%d"), Frame.Cells.Num(), Frame.Placed);
+    Board->BuildWalls(Frame.Walls);
+}
+
+void URpgPlay::QueueFloor(const FString& Id, TArray<FIntPoint> Cells)
+{
+    if (Id.IsEmpty() || Cells.IsEmpty()) return;
+    State->FloorAhead.Add({Id, MoveTemp(Cells)});
+    ReleaseFloor();
+}
+
+void URpgPlay::ReleaseFloor()
+{
+    if (!bReady) return;
+    // Act.id and RecordEvent.id share an ordered key space, not a counter.
+    // Wait for the record to reach the observation, then use the last own
+    // animated step at or before it. No path length, act adjacency or timer.
+    State->WalkCuts.RemoveAll([this](const auto& Cut) { return Cut.Landing <= Board->WalkLanded; });
+    int32 Count = 0;
+    for (auto& Batch : State->FloorAhead)
+    {
+        if (Batch.Id > State->RecordCursor) break;
+        uint64 At = Board->WalkLanded;
+        for (const auto& Cut : State->WalkCuts)
+        {
+            if (Cut.Id > Batch.Id) break;
+            At = Cut.Landing;
+        }
+        Board->AtLanding(At, [Weak = TWeakObjectPtr<URpgPlay>(this), Cells = MoveTemp(Batch.Cells)] {
+            auto* Play = Weak.Get();
+            if (!Play || Play->bLeaving) return;
+            auto& Known = Play->State->KnownCells;
+            const int32 Before = Known.Num();
+            for (const auto& Cell : Cells) Known.AddUnique(Cell);
+            if (Known.Num() != Before) Play->Board->BuildFloor(Known, Play->State->Start);
+        });
+        ++Count;
+    }
+    if (Count) State->FloorAhead.RemoveAt(0, Count);
 }
 
 void URpgPlay::ApplyCachedWord(const FString& Member)
@@ -1010,6 +1075,54 @@ bool FRpgShadowSightingTest::RunTest(const FString& Parameters)
     Play->QueueView(0, {{Held}});
     TestFalse(TEXT("no position clears the shadow"), Board->HasShadow(Member));
     World->DestroyWorld(false);
+    return !HasAnyErrors();
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FRpgFloorLandingsTest, "RpgBoard.Sight.CornerFloorLandsInOrderAcrossIndependentStreams", EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FRpgFloorLandingsTest::RunTest(const FString& Parameters)
+{
+    const TArray<TArray<FIntPoint>> Batches{
+        {{-5,7},{-5,8},{-5,9},{-5,10},{-5,11}}, {{-4,7},{-4,8},{-4,9},{-3,7},{-3,8}},
+        {{-4,10},{-3,9},{-2,7},{-2,8},{-1,7}}};
+    const FIntPoint Start(-5,15);
+    for (const bool StoryFirst : {true,false})
+    {
+        UWorld* World = UWorld::CreateWorld(EWorldType::Game, false);
+        auto* Board = World->SpawnActor<ARpgBoard>();
+        auto* Play = URpgPlay::Create(Board, Board, {}, {}, {});
+        Play->State = MakeShared<URpgPlay::FState, ESPMode::ThreadSafe>(FRpgTarget{{},{},TEXT("me"),{}});
+        Play->bReady = true; Play->State->bRefreshing = true;
+        Play->State->Start = Start; Play->State->KnownCells = {Start};
+        Board->SetFocus(TEXT("me")); Board->PlaceFigure(TEXT("me"), ERpgSide::Player, Start);
+        Board->BuildFloor({Start}, Start);
+        auto Story = [&] {
+            Play->QueueFloor(TEXT("12"), Batches[0]); Play->QueueFloor(TEXT("25"), Batches[1]);
+            Play->QueueFloor(TEXT("32"), Batches[2]); Play->QueueFloor(TEXT("32"), Batches[2]);
+        };
+        auto Record = [&](const TCHAR* Id, const TCHAR* Name, const TCHAR* Fields, const TCHAR* Act) {
+            Play->State->RecordCursor = Id; Play->AcceptBeat(Name, Fields, Act);
+        };
+        if (StoryFirst) Story();
+        Record(TEXT("11"),TEXT("moved"),TEXT("{\"member\":\"me\",\"position\":{\"x\":-6,\"y\":15}}"),TEXT("walk"));
+        Record(TEXT("12"),TEXT("cells_revealed"),TEXT("{}"),TEXT("walk"));
+        Record(TEXT("21"),TEXT("moved"),TEXT("{\"member\":\"me\",\"position\":{\"x\":-6,\"y\":14}}"),TEXT("walk"));
+        Record(TEXT("23"),TEXT("moved"),TEXT("{\"member\":\"patrol\",\"position\":{\"x\":-2,\"y\":8}}"),TEXT("other"));
+        Record(TEXT("25"),TEXT("cells_revealed"),TEXT("{}"),TEXT("walk"));
+        Record(TEXT("31"),TEXT("moved"),TEXT("{\"member\":\"me\",\"position\":{\"x\":-7,\"y\":14}}"),TEXT("walk"));
+        Record(TEXT("32"),TEXT("cells_revealed"),TEXT("{}"),TEXT("walk"));
+        TArray<FIntPoint> Snapshot{Start}; for (const auto& Batch : Batches) Snapshot.Append(Batch);
+        Play->RefreshLayout({Snapshot, Start, {}, 0});
+        if (!StoryFirst) Story();
+        Board->Tick(0);
+        TArray<FIntPoint> Expected{Start};
+        for (const auto& Batch : Batches)
+        {
+            Board->Tick(0.39); TestTrue(TEXT("no future floor between landings, even after full atlas"), Board->KnownCells == Expected);
+            Board->Tick(0.02); Expected.Append(Batch);
+            TestTrue(TEXT("only the landed step's five exact hexes, once"), Board->KnownCells == Expected);
+        }
+        World->DestroyWorld(false);
+    }
     return !HasAnyErrors();
 }
 
