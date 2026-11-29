@@ -1,11 +1,15 @@
 #pragma once
 
 #include "GameFramework/HUD.h"
+#include "Styling/SlateTypes.h"
 #include "RpgHud.generated.h"
 
 class SWidget;
 class SVerticalBox;
 class SButton;
+class SBorder;
+class UTexture2D;
+class UFont;
 class SHorizontalBox;
 class SScrollBox;
 class URpgPlay;
@@ -38,6 +42,14 @@ private:
     TSharedPtr<SWidget> LobbyScreen;
     FString LobbyRectName, JoinCodeInput;
     TSharedPtr<SVerticalBox> Rows;
+    TSharedPtr<SBorder> PanelBorder;
+    FSlateBrush SkinBorder;
+    FButtonStyle SkinButtons;
+    UPROPERTY() TObjectPtr<UTexture2D> BorderTexture;
+    UPROPERTY() TObjectPtr<UTexture2D> ButtonTexture;
+    UPROPERTY() TObjectPtr<UFont> LabelFont;
+    bool bSkinAttempted = false;
+    void LoadSkin();
     TSharedPtr<SVerticalBox> EventFrame;
     TSharedPtr<SScrollBox> EventList;
     TSharedPtr<SHorizontalBox> Bar;

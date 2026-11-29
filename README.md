@@ -228,6 +228,22 @@ selects the Dev identity; the default is `player-alice`. The four older
 scenarios still take `-RpgAddr`, `-RpgSession`, `-RpgMember`, and `-RpgPlayer`
 as the developer path; those switches bypass the lobby.
 
+## Action panel
+
+The panel renders the Attack, Activate, Say and commit offers from the
+engine's `Afford` response. Activate buttons use the engine's labels and
+refusals and send the clicked declaration's ID. For a member-targeted
+Activate, such as Help, click a visible figure after selecting the row.
+Say also starts with a figure click; the panel then shows that figure's
+engine-authored lines. Pending and unavailable lines are disabled. Selecting
+an enabled line sends the option ID and revision exactly as offered.
+
+`RPG_GAME_ASSETS_DIR=/path/to/rpg-game-assets scripts/mount-content.sh` links
+every top-level native Content directory and the generated manifest from the
+private store. The HUD uses the mounted manifest to resolve its border and
+button textures and Grenze typeface. Without the mount, the same controls
+keep the Slate placeholder appearance. Do not commit the mount or frames.
+
 ## Rules this repository keeps
 
 - **No licensed content.** Nothing from Synty, no GLB or FBX, no engine

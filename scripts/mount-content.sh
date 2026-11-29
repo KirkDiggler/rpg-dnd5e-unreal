@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Link the licensed native Kingdom tree at its original /Game package root.
+# Link each licensed top-level tree at its original /Game package root.
 # The project also builds without it; nothing licensed is committed here (R6).
 set -euo pipefail
 
@@ -8,8 +8,7 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 COMMON="$(git -C "$ROOT" rev-parse --path-format=absolute --git-common-dir)"
 MAIN="$(cd "$COMMON/.." && pwd)"
 STORE="${RPG_GAME_ASSETS_DIR:-$MAIN/../rpg-game-assets}/unreal/RpgGameAssets"
-SRC="$STORE/Content/PolygonFantasyKingdom"
-DEST="$ROOT/Content/PolygonFantasyKingdom"
+CONTENT="$STORE/Content"
 
 # The previous mount used a content plugin. Remove only its old symlink.
 LEGACY="$ROOT/Plugins/RpgGameAssets"
@@ -17,17 +16,21 @@ if [ -L "$LEGACY" ]; then
   unlink "$LEGACY"
 fi
 
-if [ ! -d "$SRC" ]; then
-  echo "mount-content: no Kingdom content at $SRC; building without one"
+if [ ! -d "$CONTENT" ]; then
+  echo "mount-content: no store content at $CONTENT; building without it"
   exit 0
 fi
-if [ -e "$DEST" ] && [ ! -L "$DEST" ]; then
-  echo "mount-content: refusing to replace non-symlink $DEST" >&2
-  exit 1
-fi
-mkdir -p "$ROOT/Content"
-ln -sfnT "$(cd "$SRC" && pwd)" "$DEST"
-echo "mount-content: $SRC -> Content/PolygonFantasyKingdom"
+for SRC in "$CONTENT"/*; do
+  [ -d "$SRC" ] || continue
+  DEST="$ROOT/Content/${SRC##*/}"
+  if [ -e "$DEST" ] && [ ! -L "$DEST" ]; then
+    echo "mount-content: refusing to replace non-symlink $DEST" >&2
+    exit 1
+  fi
+  mkdir -p "$ROOT/Content"
+  ln -sfnT "$(realpath "$SRC")" "$DEST"
+  echo "mount-content: $SRC -> Content/${SRC##*/}"
+done
 
 MANIFEST_SRC="$STORE/Config/RpgGameAssetsManifest.json"
 MANIFEST_DEST="$ROOT/Config/RpgGameAssetsManifest.json"

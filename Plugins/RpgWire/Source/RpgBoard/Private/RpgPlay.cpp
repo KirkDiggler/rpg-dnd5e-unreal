@@ -51,6 +51,12 @@ namespace
     constexpr int kAttack = 1;
     constexpr int kMove = 2;
     constexpr int kEndTurn = 3;
+    constexpr int kActivate = 4;
+    constexpr int kSpeak = 10;
+    constexpr int kMemberTarget = 2;
+
+    bool SpeakEnabled(const rpgwire::SpeakOption& Option) { return Option.available && !Option.pending; }
+
 
     FString Read(const std::string& Value) { return FString(UTF8_TO_TCHAR(Value.c_str())); }
     std::string Wire(const FString& Value) { return std::string(TCHAR_TO_UTF8(*Value)); }
@@ -71,6 +77,9 @@ namespace
     {
         UE_LOG(LogRpgPlay, Display, TEXT("AFFORD clock=%d attack=%s move=%s end-turn=%s"), Offered.clock,
             *Row(Offered, kAttack), *Row(Offered, kMove), *Row(Offered, kEndTurn));
+        for (const auto& Declaration : Offered.declarations)
+            if (Declaration.verb == kActivate)
+                UE_LOG(LogRpgPlay, Display, TEXT("AFFORD activate %s enabled=%d"), *Read(Declaration.ability_name), int32(Declaration.available));
     }
 
     using FRoster = TArray<TPair<FString, ERpgSide>>;
@@ -180,7 +189,8 @@ struct URpgPlay::FAct
     int Verb = 0;
     FString Member;
     std::vector<rpgwire::Cell> Path;
-    FString Arg;
+    FString Arg, DeclarationId;
+    rpgwire::SpeakOption Speech;
 };
 
 bool FRpgTarget::Parse(const FString& CommandLine, FRpgTarget& Out, FString& Why)
@@ -576,7 +586,7 @@ bool URpgPlay::CanAct(const TCHAR* Input) const
 void URpgPlay::ClickCell(const FIntPoint& Cell)
 {
     if (!CanAct(TEXT("click"))) return;
-    if (ArmedVerb == kAttack) return;
+    if (ArmedVerb) return;
     CancelSelection();
     const FIntPoint* Here = Board->CellOf(Read(State->Options.member));
     if (!Here || *Here == Cell)
@@ -595,11 +605,20 @@ void URpgPlay::ClickCell(const FIntPoint& Cell)
 void URpgPlay::ClickFigure(const FString& Member)
 {
     if (!CanAct(TEXT("click"))) return;
-    CancelSelection();
+    if (ArmedVerb == kSpeak)
+    {
+        if (IsValid(Board) && !Board->HasFigure(Member)) return;
+        SpeakTarget = Member;
+        PublishPanel();
+        return;
+    }
+    if (ArmedVerb == kActivate && IsValid(Board) && !Board->HasFigure(Member)) return;
     FAct Request;
-    Request.Verb = kAttack;
+    Request.Verb = ArmedVerb == kActivate ? kActivate : kAttack;
+    Request.DeclarationId = ArmedDeclaration;
     Request.Member = Member;
     Request.Arg = Member;
+    CancelSelection();
     Act(MoveTemp(Request));
 }
 
@@ -636,21 +655,72 @@ void URpgPlay::SetActingFromTurn()
     Board->SetActing(Member);
 }
 
-void URpgPlay::CancelSelection() { ArmedVerb = 0; }
+void URpgPlay::PublishPanel()
+{
+    if (OnPanel && State && bReady) OnPanel(BuildPanel());
+}
+
+void URpgPlay::CancelSelection()
+{
+    const bool HadMenu = !SpeakTarget.IsEmpty();
+    ArmedVerb = 0;
+    ArmedDeclaration.Reset();
+    SpeakTarget.Reset();
+    if (HadMenu) PublishPanel();
+}
+
 void URpgPlay::CancelOrLeave() { if (ArmedVerb) CancelSelection(); else Leave(); }
 
-void URpgPlay::PressVerb(int32 Verb)
+void URpgPlay::PressVerb(const FString& DeclarationId)
 {
-    if (!CanAct(TEXT("verb"))) return;
+    if (!CanAct(TEXT("verb")) || DeclarationId.IsEmpty()) return;
     const auto Panel = BuildPanel();
-    if (!Panel.Verbs.ContainsByPredicate([Verb](const auto& Row) { return Row.Verb == Verb && Row.bEnabled; })) return;
-    if (Verb == kEndTurn) EndTurn();
-    else if (Verb == WaitVerb) Wait();
-    else if (Verb == kAttack)
+    const auto* Found = Panel.Verbs.FindByPredicate([&](const auto& Row) {
+        return Row.bEnabled && Row.DeclarationId.Equals(DeclarationId, ESearchCase::CaseSensitive);
+    });
+    if (!Found) return;
+    CancelSelection();
+    if (Found->Verb == WaitVerb) { Wait(); return; }
+    if (Found->Kind == ERpgVerbKind::Attack || Found->Kind == ERpgVerbKind::Speak || Found->bNeedsTarget)
     {
-        ArmedVerb = Verb;
-        if (Verb == kAttack) UE_LOG(LogRpgPlay, Display, TEXT("ARM attack"));
+        ArmedVerb = Found->Verb;
+        ArmedDeclaration = DeclarationId;
+        if (ArmedVerb == kAttack) UE_LOG(LogRpgPlay, Display, TEXT("ARM attack"));
+        return;
     }
+    FAct Request;
+    Request.Verb = Found->Verb;
+    Request.DeclarationId = DeclarationId;
+    Act(MoveTemp(Request));
+}
+
+void URpgPlay::PressOption(const FString& OptionId)
+{
+    if (!CanAct(TEXT("option")) || ArmedVerb != kSpeak || SpeakTarget.IsEmpty()) return;
+    const auto Id = Wire(ArmedDeclaration), Target = Wire(SpeakTarget), OptionKey = Wire(OptionId);
+    for (const auto& Row : State->Afforded_.declarations)
+    {
+        if (Row.id != Id || !Row.available) continue;
+        for (const auto& Option : Row.speak_options)
+        {
+            if (Option.is_prop || Option.target != Target || Option.option_id != OptionKey || !SpeakEnabled(Option)) continue;
+            FAct Request;
+            Request.Verb = kSpeak;
+            Request.DeclarationId = ArmedDeclaration;
+            Request.Speech = Option;
+            CancelSelection();
+            Act(MoveTemp(Request));
+            return;
+        }
+    }
+}
+
+void URpgPlay::DebugPressVerb(const FString& Label)
+{
+    const auto Panel = BuildPanel();
+    const FString Wanted = Label == TEXT("end-turn") ? FString(TEXT("End Turn")) : Label;
+    if (const auto* Found = Panel.Verbs.FindByPredicate([&](const auto& Row) { return Row.Label.Equals(Wanted, ESearchCase::IgnoreCase); }))
+        PressVerb(Found->DeclarationId);
 }
 
 void URpgPlay::Wait()
@@ -672,14 +742,28 @@ void URpgPlay::EndTurn()
 void URpgPlay::Act(FAct Request)
 {
 #if WITH_DEV_AUTOMATION_TESTS
-    if (TestAct) { TestAct(Request.Verb, Request.Member); return; }
+    if (TestAct) { TestAct(Request); return; }
 #endif
     bActing = true;
-    const TCHAR* Verb = Request.Verb == kAttack ? TEXT("attack") : Request.Verb == kMove ? TEXT("move") : Request.Verb == WaitVerb ? TEXT("wait") : TEXT("end-turn");
+    const TCHAR* Verb = Request.Verb == kAttack ? TEXT("attack") : Request.Verb == kMove ? TEXT("move") :
+        Request.Verb == kActivate ? TEXT("activate") : Request.Verb == kSpeak ? TEXT("speak") :
+        Request.Verb == WaitVerb ? TEXT("wait") : TEXT("end-turn");
     const FString Actor = Read(State->Options.member);
-    UE_LOG(LogRpgPlay, Display, TEXT("VERB %s %s%s"), Verb, *Actor,
-        *(Request.Arg.IsEmpty() ? FString() : TEXT(" ") + Request.Arg));
-    const auto Declaration = rpgwire::DeclarationFor(State->Afforded_, Request.Verb);
+    const auto Declaration = Request.DeclarationId.IsEmpty() ? rpgwire::DeclarationFor(State->Afforded_, Request.Verb) : Wire(Request.DeclarationId);
+    if (Request.Verb == kActivate)
+    {
+        for (const auto& Row : State->Afforded_.declarations)
+            if (Row.id == Declaration) UE_LOG(LogRpgPlay, Display, TEXT("VERB activate %s %s"), *Read(Row.ability_name), *Request.DeclarationId);
+    }
+    else if (Request.Verb == kSpeak)
+    {
+        UE_LOG(LogRpgPlay, Display, TEXT("VERB speak %s %s"), *Read(Request.Speech.target), *Read(Request.Speech.option_id));
+    }
+    else
+    {
+        UE_LOG(LogRpgPlay, Display, TEXT("VERB %s %s%s"), Verb, *Actor,
+            *(Request.Arg.IsEmpty() ? FString() : TEXT(" ") + Request.Arg));
+    }
     const TWeakObjectPtr<URpgPlay> Weak(this);
     const TSharedPtr<FState, ESPMode::ThreadSafe> Active = State;
     Async(EAsyncExecution::ThreadPool, [Weak, Active, Request = MoveTemp(Request), Declaration, Verb]
@@ -700,6 +784,10 @@ void URpgPlay::Act(FAct Request)
             rpgwire::Swing Swing;
             Ok = Session.Attack(Options.session, Options.member, Wire(Request.Member), Declaration, &Swing, &Error);
         }
+        else if (Request.Verb == kActivate)
+            Ok = Session.Activate(Options.session, Options.member, Declaration, Wire(Request.Member), &Error);
+        else if (Request.Verb == kSpeak)
+            Ok = Session.Speak(Options.session, Options.member, Request.Speech, &Error);
         else if (Request.Verb == WaitVerb)
         {
             Ok = Session.Wait(Options.session, Options.member, &Error);
@@ -849,7 +937,7 @@ namespace
     FRpgPanelModel MakePanel(const rpgwire::Afforded& Offer, const FString& Acting, const FString& Me,
         const TMap<FString, int32>& Standing, const TArray<FString>& Record, const FString& WaitReason = {})
     {
-        FRpgPanelModel Model{Acting, Acting == Me, Offer.clock, {}, Standing, Record, {}};
+        FRpgPanelModel Model{Acting, Acting == Me, Offer.clock, {}, Standing, Record, {}, {}};
         FRpgVerbButton End{kEndTurn, TEXT("End Turn"), false, {}, true};
         if (!Model.bMyTurn && !Acting.IsEmpty()) End.Reason = TEXT("not your turn — ") + Acting + TEXT(" acts");
         for (const auto& Row : Offer.declarations)
@@ -857,8 +945,11 @@ namespace
             const FString Why = Row.available ? FString() : Read(Row.why);
             switch (Row.verb)
             {
-            case kAttack: Model.Verbs.Add({kAttack, TEXT("Attack"), Row.available, Why}); break;
-            case kEndTurn: End = {kEndTurn, TEXT("End Turn"), Row.available, Why, true}; break;
+            case kAttack: Model.Verbs.Add({kAttack, TEXT("Attack"), Row.available, Why, false, Read(Row.id), ERpgVerbKind::Attack, true}); break;
+            case kActivate: Model.Verbs.Add({kActivate, Read(Row.ability_name), Row.available, Why, false, Read(Row.id),
+                ERpgVerbKind::Activate, Row.target_kind == kMemberTarget}); break;
+            case kSpeak: Model.Verbs.Add({kSpeak, TEXT("Say"), Row.available || !Row.speak_options.empty(), Why, false, Read(Row.id), ERpgVerbKind::Speak, true}); break;
+            case kEndTurn: End = {kEndTurn, TEXT("End Turn"), Row.available, Why, true, Read(Row.id)}; break;
             default:
 #if !UE_BUILD_SHIPPING
                 Model.Record.Add(TEXT("Afford ") + Read(Row.verb_name) + TEXT(": ") + (Row.available ? TEXT("available") : TEXT("withheld: ") + Why));
@@ -866,7 +957,7 @@ namespace
                 break;
             }
         }
-        if (Offer.clock == 1) Model.Verbs.Add({URpgPlay::WaitVerb, TEXT("Wait"), true, WaitReason, true});
+        if (Offer.clock == 1) Model.Verbs.Add({URpgPlay::WaitVerb, TEXT("Wait"), true, WaitReason, true, TEXT(":local-wait")});
         else Model.Verbs.Add(MoveTemp(End));
         return Model;
     }
@@ -885,6 +976,19 @@ FRpgPanelModel URpgPlay::BuildPanel() const
     if (!State) return {};
     auto Model = MakePanel(State->Afforded_, TurnMember, Read(State->Options.member), State->Standing, Record, WaitReason);
     Model.Events = Events;
+    if (ArmedVerb == kSpeak && !SpeakTarget.IsEmpty())
+    {
+        const auto Id = Wire(ArmedDeclaration), Target = Wire(SpeakTarget);
+        for (const auto& Row : State->Afforded_.declarations)
+        {
+            if (Row.id != Id) continue;
+            for (const auto& Option : Row.speak_options)
+                if (!Option.is_prop && Option.target == Target)
+                    Model.Options.Add({Read(Option.option_id), Read(Option.line.empty() ? Option.option_id : Option.line),
+                                       Row.available && SpeakEnabled(Option)});
+            break;
+        }
+    }
     return Model;
 }
 
@@ -945,13 +1049,136 @@ bool FRpgPanelAttackTest::RunTest(const FString& Parameters)
     Play->State = MakeShared<URpgPlay::FState, ESPMode::ThreadSafe>(FRpgTarget{});
     Play->State->Afforded_ = {1, {{"a", 1, 0, true, {}}}};
     int32 Swings = 0;
-    Play->TestAct = [&](int32 Verb, const FString& Target) { if (Verb == 1 && Target == Member) ++Swings; };
-    Play->PressVerb(1);
+    Play->TestAct = [&](const URpgPlay::FAct& Act) { if (Act.Verb == 1 && Act.Member == Member) ++Swings; };
+    Play->PressVerb(TEXT("a"));
     TestEqual(TEXT("arm attack without swinging"), Play->ArmedVerb, 1);
     TestEqual(TEXT("not sent before target"), Swings, 0);
     Play->ClickFigure(Member);
     TestEqual(TEXT("dispatched exactly one Attack for the target"), Swings, 1);
     TestEqual(TEXT("selection consumed"), Play->ArmedVerb, 0);
+    return !HasAnyErrors();
+}
+
+RPG_PANEL_TEST(FRpgPanelActivateOffersTest, "RendersEveryActivateRowTheEngineAffords")
+bool FRpgPanelActivateOffersTest::RunTest(const FString& Parameters)
+{
+    auto* Play = NewObject<URpgPlay>();
+    Play->bReady = true;
+    Play->State = MakeShared<URpgPlay::FState, ESPMode::ThreadSafe>(FRpgTarget{});
+    auto& Offer = Play->State->Afforded_;
+    Offer.clock = 1;
+    for (int32 Index = 0; Index < 6; ++Index)
+    {
+        rpgwire::Declaration Row;
+        Row.id = std::to_string(Index);
+        Row.verb = 4;
+        Row.available = Index != 0;
+        Row.why = "engine says no";
+        Row.ability_name = "Ability " + Row.id;
+        Offer.declarations.push_back(Row);
+        if (Index < 4) continue;
+        const auto Model = Play->BuildPanel();
+        TestEqual(TEXT("one button per supplied row plus commit"), Model.Verbs.Num(), Index + 2);
+        if (!Model.Verbs.IsValidIndex(Index)) return false;
+        TestEqual(TEXT("distinct selector"), Model.Verbs[Index].DeclarationId, Read(Row.id));
+        TestEqual(TEXT("provider label"), Model.Verbs[Index].Label, Read(Row.ability_name));
+        TestFalse(TEXT("withheld"), Model.Verbs[0].bEnabled);
+        TestEqual(TEXT("provider why"), Model.Verbs[0].Reason, FString(TEXT("engine says no")));
+    }
+    FString Sent;
+    Play->TestAct = [&](const URpgPlay::FAct& Request) { Sent = Request.DeclarationId; };
+    Play->PressVerb(TEXT("5"));
+    TestEqual(TEXT("dispatch retains exact second selector"), Sent, FString(TEXT("5")));
+    return !HasAnyErrors();
+}
+
+RPG_PANEL_TEST(FRpgPanelHelpTest, "HelpAsksForATargetTheOthersDoNot")
+bool FRpgPanelHelpTest::RunTest(const FString& Parameters)
+{
+    auto* Play = NewObject<URpgPlay>();
+    Play->bReady = true;
+    Play->State = MakeShared<URpgPlay::FState, ESPMode::ThreadSafe>(FRpgTarget{});
+    auto& Offer = Play->State->Afforded_;
+    Offer = {1, {{"help", 4, 0, true, {}}, {"dodge", 4, 0, true, {}}}};
+    Offer.declarations[0].target_kind = 2;
+    Offer.declarations[1].target_kind = 1;
+    TArray<FString> Sent;
+    Play->TestAct = [&](const URpgPlay::FAct& Act) { Sent.Add(Act.DeclarationId + TEXT(":") + Act.Member); };
+    Play->PressVerb(TEXT("help"));
+    TestEqual(TEXT("waits for member"), Sent.Num(), 0);
+    Play->ClickFigure(TEXT("ally"));
+    Play->PressVerb(TEXT("dodge"));
+    TestTrue(TEXT("target only on Help"), Sent == TArray<FString>{TEXT("help:ally"), TEXT("dodge:")});
+    return !HasAnyErrors();
+}
+
+RPG_PANEL_TEST(FRpgPanelSpeakTest, "SayArmsATargetThenShowsTheEnginesOptions")
+bool FRpgPanelSpeakTest::RunTest(const FString& Parameters)
+{
+    auto* Play = NewObject<URpgPlay>();
+    Play->bReady = true;
+    Play->State = MakeShared<URpgPlay::FState, ESPMode::ThreadSafe>(FRpgTarget{});
+    auto& Offer = Play->State->Afforded_;
+    Offer = {1, {{"say", 10, 0, true, {}}}};
+    Offer.declarations[0].speak_options = {{"pedlar", "tonight", "What's the bustle?", 7, false, true, false},
+                                           {"other", "else", "Elsewhere", 8, false, true, false}};
+    Play->PressVerb(TEXT("say"));
+    TestEqual(TEXT("no options before target"), Play->BuildPanel().Options.Num(), 0);
+    Play->ClickFigure(TEXT("pedlar"));
+    const auto Model = Play->BuildPanel();
+    if (!TestEqual(TEXT("only that member's options"), Model.Options.Num(), 1)) return false;
+    TestEqual(TEXT("authored label"), Model.Options[0].Label, FString(TEXT("What's the bustle?")));
+    TestEqual(TEXT("option selector"), Model.Options[0].Id, FString(TEXT("tonight")));
+    return !HasAnyErrors();
+}
+
+RPG_PANEL_TEST(FRpgPanelRevisionTest, "SpeakEchoesTheOptionsRevision")
+bool FRpgPanelRevisionTest::RunTest(const FString& Parameters)
+{
+    auto* Play = NewObject<URpgPlay>();
+    Play->bReady = true;
+    Play->State = MakeShared<URpgPlay::FState, ESPMode::ThreadSafe>(FRpgTarget{});
+    Play->State->Afforded_ = {1, {{"say", 10, 0, true, {}}}};
+    Play->State->Afforded_.declarations[0].speak_options = {{"guard", "reply", "My reply", 42, false, true, false}};
+    int32 Sent = 0;
+    const auto StubAccepts = [](const rpgwire::SpeakOption& Option) {
+        return Option.revision == 42 && Option.option_id == "reply" && Option.target == "guard";
+    };
+    TestFalse(TEXT("zero is refused"), StubAccepts({"guard", "reply", "", 0}));
+    TestFalse(TEXT("stale is refused"), StubAccepts({"guard", "reply", "", 41}));
+    Play->TestAct = [&](const URpgPlay::FAct& Act) {
+        ++Sent;
+        TestTrue(TEXT("stub accepts only the offered tuple including exact revision"), StubAccepts(Act.Speech));
+    };
+    Play->PressVerb(TEXT("say"));
+    Play->ClickFigure(TEXT("guard"));
+    Play->PressOption(TEXT("unoffered"));
+    TestEqual(TEXT("an unoffered selector never sends"), Sent, 0);
+    Play->PressOption(TEXT("reply"));
+    TestEqual(TEXT("only the offered option is sent"), Sent, 1);
+    return !HasAnyErrors();
+}
+
+RPG_PANEL_TEST(FRpgPanelPendingTest, "PendingOptionsAreShownNotSent")
+bool FRpgPanelPendingTest::RunTest(const FString& Parameters)
+{
+    auto* Play = NewObject<URpgPlay>();
+    Play->bReady = true;
+    Play->State = MakeShared<URpgPlay::FState, ESPMode::ThreadSafe>(FRpgTarget{});
+    Play->State->Afforded_ = {1, {{"say", 10, 0, false, "no available option"}}};
+    Play->State->Afforded_.declarations[0].speak_options = {{"guard", "reply", "My reply", 42, false, true, true}};
+    int32 Sent = 0;
+    Play->TestAct = [&](const URpgPlay::FAct&) { ++Sent; };
+    Play->PressVerb(TEXT("say"));
+    Play->ClickFigure(TEXT("guard"));
+    for (bool Available : {false, true})
+    {
+        Play->State->Afforded_.declarations[0].available = Available;
+        const auto Model = Play->BuildPanel();
+        TestTrue(TEXT("pending shown disabled even when Say is available"), Model.Options.Num() == 1 && !Model.Options[0].bEnabled);
+        Play->PressOption(TEXT("reply"));
+        TestEqual(TEXT("pending never sent"), Sent, 0);
+    }
     return !HasAnyErrors();
 }
 
@@ -978,9 +1205,9 @@ bool FRpgPanelWaitRefusedTest::RunTest(const FString& Parameters)
 RPG_PANEL_TEST(FRpgPanelUnimplementedTest, "RowsWithoutAnInteractionAreNotButtons")
 bool FRpgPanelUnimplementedTest::RunTest(const FString& Parameters)
 {
-    const auto Panel = MakePanel({1, {{"dodge", 4, 0, true, {}, "VERB_ACTIVATE"}, {"move", 2, 0, true, {}, "VERB_MOVE"}}}, {}, TEXT("alice"), {}, {});
+    const auto Panel = MakePanel({1, {{"move", 2, 0, true, {}, "VERB_MOVE"}}}, {}, TEXT("alice"), {}, {});
     return TestTrue(TEXT("unsupported rows are diagnostic only"), Panel.Verbs.Num() == 1 &&
-        Panel.Record.Contains(TEXT("Afford VERB_ACTIVATE: available")) && Panel.Record.Contains(TEXT("Afford VERB_MOVE: available")));
+        Panel.Record.Contains(TEXT("Afford VERB_MOVE: available")));
 }
 #undef RPG_PANEL_TEST
 #endif

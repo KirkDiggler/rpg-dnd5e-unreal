@@ -2,6 +2,10 @@
 
 #include "Brushes/SlateColorBrush.h"
 #include "Engine/Canvas.h"
+#include "Engine/Font.h"
+#include "Engine/Texture2D.h"
+#include "Misc/Paths.h"
+#include "RpgManifest.h"
 #include "Engine/Engine.h"
 #include "Engine/GameViewportClient.h"
 #include "Engine/World.h"
@@ -45,6 +49,9 @@ namespace
         return Max.X > Min.X && Max.Y > Min.Y ? FBox2D(Min, Max) : FBox2D(ForceInit);
     }
 
+    constexpr auto kBorderTexture = TEXT("T_FantasyWarrior_Frame_Box18_Variant01");
+    constexpr auto kButtonTexture = TEXT("T_FantasyWarrior_Bar_Horizontal04");
+    constexpr auto kLabelFont = TEXT("Grenze-SemiBold_Font");
     const FSlateColorBrush PanelBrush(FLinearColor(0.025f, 0.03f, 0.04f, 0.95f));
     const FButtonStyle& VerbStyle()
     {
@@ -77,14 +84,54 @@ void ARpgHud::SelectDebug(bool bDebug)
     if (Panel) RebuildWidgets(*Panel);
 }
 
+void ARpgHud::LoadSkin()
+{
+    if (bSkinAttempted) return;
+    bSkinAttempted = true;
+    const auto Manifest = FRpgManifest::Load(FPaths::ProjectConfigDir() / TEXT("RpgGameAssetsManifest.json"));
+    const FString Border = Manifest.TexturePath(kBorderTexture);
+    const FString Button = Manifest.TexturePath(kButtonTexture);
+    const FString Font = Manifest.FontPath(kLabelFont);
+    if (!Border.IsEmpty()) BorderTexture = LoadObject<UTexture2D>(nullptr, *Border);
+    if (!Button.IsEmpty()) ButtonTexture = LoadObject<UTexture2D>(nullptr, *Button);
+    if (!Font.IsEmpty()) LabelFont = LoadObject<UFont>(nullptr, *Font);
+    const auto Brush = [](UTexture2D* Texture)
+    {
+        FSlateBrush Out;
+        Out.DrawAs = ESlateBrushDrawType::Image;
+        Out.SetResourceObject(Texture);
+        return Out;
+    };
+    if (BorderTexture)
+    {
+        SkinBorder = Brush(BorderTexture);
+        SkinBorder.DrawAs = ESlateBrushDrawType::Box;
+        SkinBorder.Margin = FMargin(0.18f);
+        SkinBorder.ImageSize = FVector2D(72.f, 72.f);
+        UE_LOG(LogRpgPlay, Display, TEXT("HUD skin border %s"), *Border);
+    }
+    if (ButtonTexture)
+    {
+        const FSlateBrush Normal = Brush(ButtonTexture);
+        FSlateBrush Disabled = Normal;
+        Disabled.TintColor = FSlateColor(FLinearColor(0.35f, 0.35f, 0.35f));
+        SkinButtons = FButtonStyle(VerbStyle()).SetNormal(Normal).SetHovered(Normal).SetPressed(Normal).SetDisabled(Disabled);
+        UE_LOG(LogRpgPlay, Display, TEXT("HUD skin button %s"), *Button);
+    }
+    if (LabelFont) UE_LOG(LogRpgPlay, Display, TEXT("HUD font %s"), *Font);
+}
+
 void ARpgHud::RebuildWidgets(const FRpgPanelModel& Model)
 {
+    LoadSkin();
     if (!Root) Root = SNew(SOverlay).Visibility(EVisibility::SelfHitTestInvisible);
     if (!Rows) Root->AddSlot().HAlign(HAlign_Fill).VAlign(VAlign_Bottom).Padding(12.f)
-        [SNew(SBorder).BorderImage(&PanelBrush).Padding(10.f)[SAssignNew(Rows, SVerticalBox)]];
+        [SAssignNew(PanelBorder, SBorder).BorderImage(BorderTexture ? &SkinBorder : &PanelBrush).Padding(10.f)[SAssignNew(Rows, SVerticalBox)]];
     const float Scale = FMath::Max(RpgLook::kHudMinScale, FSlateApplication::Get().GetApplicationScale());
     FSlateFontInfo Font = FCoreStyle::Get().GetWidgetStyle<FTextBlockStyle>("NormalText").Font;
     Font.Size *= Scale;
+    if (LabelFont) Font = FSlateFontInfo(LabelFont, Font.Size);
+    const auto* ButtonStyle = ButtonTexture ? &SkinButtons : &VerbStyle();
     UE_LOG(LogRpgPlay, Display, TEXT("PANEL scale=%.2f"), Scale);
     Rows->ClearChildren();
     Buttons.Reset();
@@ -133,12 +180,14 @@ void ARpgHud::RebuildWidgets(const FRpgPanelModel& Model)
                 [SNew(STextBlock).Font(Font).Text(FText::FromString(FString::Join(Members, TEXT(" · ")))).AutoWrapText(true)]]]
     ];
     const auto Centre = SNew(SHorizontalBox);
-    Bar->AddSlot().FillWidth(1.f).HAlign(HAlign_Center).VAlign(VAlign_Center)[Centre];
+    const auto VerbAndOptions = SNew(SVerticalBox);
+    VerbAndOptions->AddSlot().AutoHeight().HAlign(HAlign_Center)[Centre];
+    Bar->AddSlot().AutoWidth().VAlign(VAlign_Center)[VerbAndOptions];
     for (const auto& Verb : Model.Verbs)
     {
-        const auto Button = SNew(SButton).ButtonStyle(&VerbStyle()).IsEnabled(Verb.bEnabled).IsFocusable(false)
+        const auto Button = SNew(SButton).ButtonStyle(ButtonStyle).IsEnabled(Verb.bEnabled).IsFocusable(false)
             .ToolTipText(FText::FromString(Verb.Reason)).ContentPadding(FMargin(RpgLook::kHudButtonPaddingX * Scale, RpgLook::kHudButtonPaddingY * Scale))
-            .OnClicked_Lambda([Weak = Play, Id = Verb.Verb]
+            .OnClicked_Lambda([Weak = Play, Id = Verb.DeclarationId]
             {
                 if (auto* Target = Weak.Get()) Target->PressVerb(Id);
                 return FReply::Handled();
@@ -149,6 +198,21 @@ void ARpgHud::RebuildWidgets(const FRpgPanelModel& Model)
             Bar->AddSlot().FillWidth(1.f).HAlign(HAlign_Right).VAlign(VAlign_Center)[Button];
         else Centre->AddSlot().AutoWidth().Padding(2.f, 0.f)[Button];
         Buttons.Emplace(Verb.Label, Button);
+    }
+    if (!Model.Options.IsEmpty())
+    {
+        const auto Options = SNew(SVerticalBox);
+        VerbAndOptions->AddSlot().AutoHeight().HAlign(HAlign_Center)[Options];
+        for (const auto& Option : Model.Options)
+        {
+            const auto Button = SNew(SButton).ButtonStyle(ButtonStyle).IsEnabled(Option.bEnabled).IsFocusable(false)
+                .OnClicked_Lambda([Weak = Play, Id = Option.Id] {
+                    if (auto* Target = Weak.Get()) Target->PressOption(Id);
+                    return FReply::Handled();
+                })[SNew(STextBlock).Font(Font).Text(FText::FromString(Option.Label))];
+            Options->AddSlot().AutoHeight()[Button];
+            Buttons.Emplace(Option.Label, Button);
+        }
     }
     bNeedsRects = true;
 }
@@ -197,6 +261,16 @@ void ARpgHud::LogPanelRects() const
         }
     }
     if (Bar) LogArea(*Bar, false, 0);
+    if (PanelBorder && BorderTexture)
+    {
+        const auto Area = PanelArea(*PanelBorder);
+        if (Area.bIsValid)
+        {
+            const FVector2D A = Area.Min - Origin, B = Area.Max - Origin;
+            UE_LOG(LogRpgPlay, Display, TEXT("PANEL skin-border %d %d %d %d"),
+                FMath::RoundToInt32(A.X), FMath::RoundToInt32(A.Y), FMath::RoundToInt32(B.X), FMath::RoundToInt32(B.Y));
+        }
+    }
     if (EventList) LogArea(*EventList, true, VisibleEvents);
     for (const auto& Entry : Buttons)
     {
@@ -230,6 +304,7 @@ void ARpgHud::EndPlay(const EEndPlayReason::Type Reason)
     if (Root && GEngine && GEngine->GameViewport) GEngine->GameViewport->RemoveViewportWidgetContent(Root.ToSharedRef());
     ClearLobby();
     Root.Reset();
+    PanelBorder.Reset();
     Rows.Reset();
     EventFrame.Reset();
     EventList.Reset();
