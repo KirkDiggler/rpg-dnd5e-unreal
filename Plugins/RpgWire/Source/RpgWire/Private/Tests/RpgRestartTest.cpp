@@ -37,4 +37,17 @@ bool FRestartSequence::RunTest(const FString&)
     TestTrue(TEXT("only the replacement returned"),next=="new-run" && server.creates==1 && server.starts==1 && server.abandons==2);
     return !HasAnyErrors();
 }
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FRestartWaitingRoomTest,"RpgWire.Lobby.UnknownWaitingLobbyNeedsExplicitRecovery",EAutomationTestFlags::EditorContext|EAutomationTestFlags::EngineFilter)
+bool FRestartWaitingRoomTest::RunTest(const FString&)
+{
+    using namespace rpgwire;
+    RestartServer server; server.room="candidate"; server.seat.clear(); server.run.clear();
+    RestartTicket ticket{"old-run","mira","castle","first-lobby"};
+    ticket.abandoned = ticket.create_sent = true; // original ended but Create returned no replacement ID
+    std::string next,error;
+    TestFalse(TEXT("discovery of a waiting room alone must not start it"),AdvanceRestart(server,ticket,next,error));
+    TestEqual(TEXT("nothing started without a decision"),server.starts,0);
+    TestTrue(TEXT("explicit retry can use the same verified solo lobby"),AdvanceRestart(server,ticket,next,error));
+    return TestTrue(TEXT("no second creation or abandonment"),server.creates==0 && server.abandons==0 && server.starts==1) && !HasAnyErrors();
+}
 #endif

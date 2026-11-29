@@ -23,7 +23,7 @@ struct RestartTicket
 {
     std::string original, character, dungeon, original_lobby;
     bool abandon_sent = false, abandoned = false, create_sent = false;
-    std::string replacement_lobby;
+    std::string replacement_lobby, recovery_candidate;
 };
 struct DraftValidation
 {

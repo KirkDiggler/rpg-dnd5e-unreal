@@ -74,6 +74,32 @@ void ARpgHud::SetPanel(const FRpgPanelModel& Model)
 
 bool ARpgHud::CloseHistory() { return HistoryView && HistoryView->CloseReader(); }
 
+void ARpgHud::ShowRestart(const FRpgPanelModel& Model)
+{
+    if (Model.Restart == RestartStage && Model.RestartError == RestartMessage) return;
+    RestartStage = Model.Restart; RestartMessage = Model.RestartError;
+    if (!RestartBox) Root->AddSlot().HAlign(HAlign_Right).VAlign(VAlign_Top).Padding(18)
+        [SAssignNew(RestartBox,SVerticalBox)];
+    RestartBox->ClearChildren();
+    auto Line = [this](const FString& Text) { RestartBox->AddSlot().AutoHeight()[SNew(STextBlock).WrapTextAt(330).Text(FText::FromString(Text))]; };
+    auto Button = [this](const TCHAR* Text,void(URpgPlay::*Fn)()) {
+        RestartBox->AddSlot().AutoHeight()[SNew(SButton).Text(FText::FromString(Text))
+            .OnClicked_Lambda([Weak=Play,Fn]{ if (auto* P=Weak.Get()) (P->*Fn)(); return FReply::Handled(); })];
+    };
+    if (!RestartMessage.IsEmpty()) Line(RestartMessage);
+    switch (RestartStage)
+    {
+    case ERpgRestart::Offered: Button(TEXT("Restart run…"),&URpgPlay::AskRestart); break;
+    case ERpgRestart::Confirm:
+        Line(TEXT("Abandon this solo run and start the same dungeon again with this character?"));
+        Button(TEXT("Keep playing"),&URpgPlay::CancelRestart);
+        Button(TEXT("Abandon and restart"),&URpgPlay::ConfirmRestart); break;
+    case ERpgRestart::Working: Line(TEXT("Restarting…")); break;
+    case ERpgRestart::Retry: Button(TEXT("Continue restart"),&URpgPlay::ConfirmRestart); break;
+    default: break;
+    }
+}
+
 void ARpgHud::RebuildWidgets(const FRpgPanelModel& Model)
 {
     if (!Root) Root = SNew(SOverlay).Visibility(EVisibility::SelfHitTestInvisible);
@@ -87,6 +113,7 @@ void ARpgHud::RebuildWidgets(const FRpgPanelModel& Model)
         [SAssignNew(HistoryView, SRpgHistoryView, GetOwningPlayerController())];
     bRecordVisible = ShowRecord();
     HistoryView->Sync(Model.History, Model.Record, bRecordVisible);
+    ShowRestart(Model);
     VisibleEvents = HistoryView->PreviewCount();
     bNeedsRects = true;
     TArray<FString> Members;

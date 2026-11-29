@@ -39,7 +39,15 @@ bool AdvanceRestart(Transport& host, RestartTicket& t, std::string& next, std::s
         {
             if (!t.create_sent || room == t.original_lobby || !host.Solo(room,t.character,error))
                 return stop("A different lobby is active; no new run started");
-            t.replacement_lobby = room; // waiting solo lobby after a lost Create reply
+            // Create has no idempotency key. A waiting lobby may have been made
+            // by another client on this account. Do not silently start it.
+            if (t.recovery_candidate != room)
+            {
+                t.recovery_candidate = room;
+                error = "Found a waiting solo lobby (" + room + "). Choose Continue restart to start the dungeon there.";
+                return false;
+            }
+            t.replacement_lobby = room;
         }
         else
         {

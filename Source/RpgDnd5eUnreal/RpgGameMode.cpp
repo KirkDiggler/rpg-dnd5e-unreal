@@ -1,4 +1,7 @@
 #include "RpgGameMode.h"
+#include "RpgNextSeat.h"
+#include "Engine/GameInstance.h"
+#include "Kismet/GameplayStatics.h"
 
 #include "Components/DirectionalLightComponent.h"
 #include "Components/SkyLightComponent.h"
@@ -83,6 +86,11 @@ ARpgGameMode::ARpgGameMode()
 void ARpgGameMode::StartPlay()
 {
     Super::StartPlay();
+    if (auto* Handoff = GetGameInstance()->GetSubsystem<URpgNextSeat>(); Handoff->Pending)
+    {
+        const FRpgTarget Fresh = Handoff->Pending.GetValue(); Handoff->Pending.Reset();
+        Seat(Fresh); return;
+    }
     FRpgTarget Target;
     FString Why;
     if (FRpgTarget::Parse(FCommandLine::Get(), Target, Why)) Seat(Target);
@@ -182,6 +190,13 @@ void ARpgGameMode::Seat(const FRpgTarget& Target)
             if (ARpgGameMode* Mode = Weak.Get()) TakeShot(Mode->GetWorld(), Mode->Board, Path);
         });
     }
+    Play->OnRestart = [Weak](const FRpgTarget& Fresh) {
+        auto* Mode = Weak.Get(); if (!Mode || !Mode->bReady) return;
+        Mode->GetGameInstance()->GetSubsystem<URpgNextSeat>()->Pending = Fresh;
+        Mode->Play->Retire(); Mode->bReady = false;
+        GameModule().NotReady(Mode);
+        UGameplayStatics::OpenLevel(Mode,TEXT("/Engine/Maps/Entry"));
+    };
     Play->Join(Target);
 }
 
