@@ -430,12 +430,22 @@ void ARpgBoard::RemoveFigure(const FString& Member)
     Sides.Remove(Member);
     Words.Remove(Member);
     Downed.Remove(Member);
+    StopMotion(Member);
+    UpdateMarker();
+}
+
+void ARpgBoard::SetObservedCell(const FString& Member, const FIntPoint& Cell)
+{
+    if (auto* Figure = Figures.FindRef(Member).Get()) Figure->SetActorLocation(At(Cell, Figure->GetActorLocation().Z));
+}
+
+void ARpgBoard::StopMotion(const FString& Member)
+{
     Playing.Remove(Member);
     Waiting.RemoveAll([&Member](const FMotionStep& Step)
     {
         return Step.member == Member && Step.kind != FMotionStep::Kind::Turn;
     });
-    UpdateMarker();
 }
 
 void ARpgBoard::SetFigureSide(const FString& Member, ERpgSide Side)
@@ -558,7 +568,15 @@ void ARpgBoard::BuildWalls(const TArray<FRpgWall>& InWalls)
 
 void ARpgBoard::Enqueue(const TArray<FMotionStep>& Steps)
 {
+    for (const auto& Step : Steps)
+        if (Step.kind == FMotionStep::Kind::Walk && Step.member == FocusMember) ++WalkQueued;
     Waiting.Append(Steps);
+}
+
+void ARpgBoard::AtLanding(uint64 Step, TFunction<void()> Show)
+{
+    if (Step <= WalkLanded) { Show(); return; }
+    Landings.Add({Step, MoveTemp(Show)});
 }
 
 void ARpgBoard::BeginMotion(const FMotionStep& Step)
@@ -600,7 +618,18 @@ void ARpgBoard::Tick(float DeltaSeconds)
         const double Alpha = FMath::Min(1.0, Motion.Elapsed / (Walk ? kWalkSeconds : kSwingSeconds));
         Figure->SetActorLocation(Walk ? FMath::Lerp(Motion.Start, Motion.End, Alpha)
             : Motion.Start + Motion.End * (Alpha == 1.0 ? 0.0 : FMath::Sin(Alpha * PI) * kLungeCm));
-        if (Alpha == 1.0) It.RemoveCurrent();
+        if (Alpha == 1.0)
+        {
+            if (Walk && It.Key() == FocusMember) ++WalkLanded;
+            It.RemoveCurrent();
+        }
+    }
+    for (int32 I = 0; I < Landings.Num();)
+    {
+        if (Landings[I].Step > WalkLanded) { ++I; continue; }
+        auto Show = MoveTemp(Landings[I].Show);
+        Landings.RemoveAt(I);
+        Show();
     }
     for (int32 Index = 0; Index < Waiting.Num();)
     {
@@ -652,6 +681,7 @@ ACameraActor* ARpgBoard::Camera() const { return ViewCamera; }
 
 void ARpgBoard::Clear()
 {
+    Landings.Reset(); WalkQueued = WalkLanded = 0;
     Waiting.Reset();
     Playing.Reset();
     Cells.Reset();
@@ -685,9 +715,8 @@ void ARpgBoard::ShadowFigure(const FString& Member)
     AActor* Figure = Figures.FindRef(Member);
     if (!IsValid(Figure)) return;
     ClearShadow(Member);
-    // The record's last cell may be ahead of a still-playing walk. Freeze at
-    // that cell, not partway through an animation the observer has lost.
-    if (const FIntPoint* Cell = CellOf(Member)) Figure->SetActorLocation(At(*Cell, Figure->GetActorLocation().Z));
+    // The caller supplies the seat's observed pose. Cells is a motion ledger,
+    // not testimony: it may already contain the end of an unseen patrol.
     const int32 Standing = Downed.FindRef(Member) ? 2 : 1;
     UMaterial* Base = LoadObject<UMaterial>(nullptr, TEXT("/Engine/EngineDebugMaterials/M_SimpleUnlitTranslucent.M_SimpleUnlitTranslucent"));
     if (Base)

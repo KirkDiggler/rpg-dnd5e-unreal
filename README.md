@@ -23,8 +23,13 @@ moves only as the record says.
 
 The game mode joins an existing session. It uses native figures when their
 references resolve in the mounted store, and stand-in shapes otherwise.
-Lost figures remain as translucent shadows until the engine reports that
-they are seen again or confirms their last position is no longer known.
+A lost figure leaves a translucent shadow at the position the seat observed,
+not at the end of its unseen patrol. Seeing it elsewhere replaces the shadow;
+seeing its old spot empty removes the shadow without placing a live figure.
+During a walk those changes follow the seated figure’s landings, not a timer.
+`GetView` is a current read: if the record has advanced beyond the client’s
+cursor, the client catches up and reads again. It does not reconstruct missed
+intermediate positions from the raw record.
 
 | Input | Action |
 | --- | --- |

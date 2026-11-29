@@ -61,6 +61,12 @@ bool FRpgReadSightingTest::RunTest(const FString& Parameters)
     TestTrue(TEXT("stance"), out.stance == "allied");
     TestTrue(TEXT("cell"), out.cell == rpgwire::Cell(-3, 7));
     TestTrue(TEXT("present cell"), out.has_position);
+    wire.set_channel("sight"); wire.add_current_via("sight");
+    rpgwire::ReadSighting(wire, out);
+    TestTrue(TEXT("sight is currently supplied"), out.current_sight);
+    wire.clear_current_via();
+    rpgwire::ReadSighting(wire, out);
+    TestTrue(TEXT("held pose is not a live target"), !out.current_sight && out.has_position);
     TestEqual(TEXT("standing"), out.standing, 2);
     v1::Sighting empty;
     rpgwire::Sighting emptyOut;

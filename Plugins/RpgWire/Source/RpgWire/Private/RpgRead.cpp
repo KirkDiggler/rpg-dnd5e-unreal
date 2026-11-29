@@ -45,6 +45,8 @@ void ReadSighting(const v1::Sighting& wire, Sighting& out)
     out.name = wire.name();
     out.kind = ReadKind(wire.kind());
     out.stance = wire.stance();
+    const auto& via = wire.current_via();
+    out.current_sight = std::find(via.begin(), via.end(), "sight") != via.end();
     out.has_position = wire.seen().has_position();
     out.cell = Cell(static_cast<int>(wire.seen().position().x()), static_cast<int>(wire.seen().position().y()));
     out.standing = static_cast<int>(wire.seen().standing());

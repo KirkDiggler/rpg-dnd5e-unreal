@@ -108,6 +108,11 @@ public:
 private:
     struct FState;
     struct FAct;
+    struct FViewFrame;
+    void AcceptViewRead(const FString& Ahead, uint64 Boundary, FViewFrame Frame);
+    void QueueView(uint64 Boundary, FViewFrame Frame);
+    friend class FRpgPatrolLandingTest;
+    void ShowObservation(const FString& Id);
     TSharedPtr<FState, ESPMode::ThreadSafe> State;
     UPROPERTY() TObjectPtr<ARpgBoard> Board;
     FStatus OnStatus;
@@ -134,7 +139,6 @@ private:
     bool bActing = false;
     int32 ArmedVerb = 0;
     void SetActingFromTurn();
-    void ApplySightingPosition(const FString& Member, bool bHasPosition);
     friend class FRpgShadowSightingTest;
     friend class FRpgShadowLayoutTest;
     bool bLeaving = false;
