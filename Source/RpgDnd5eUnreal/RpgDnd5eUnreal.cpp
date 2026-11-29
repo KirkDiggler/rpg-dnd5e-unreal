@@ -16,6 +16,16 @@ void FRpgDnd5eUnrealModule::StartupModule()
                 Queue(Command, Args);
             })));
     }
+    for (const TCHAR* Verb : {TEXT("create"), TEXT("play"), TEXT("create-lobby"), TEXT("ready"),
+        TEXT("dungeon"), TEXT("start"), TEXT("shot"), TEXT("exit"), TEXT("choice"), TEXT("finalize"), TEXT("resume")})
+    {
+        const FString Name = FString(TEXT("rpg.lobby.")) + Verb;
+        Commands.Add(IConsoleManager::Get().RegisterConsoleCommand(*Name, TEXT("Inject the corresponding lobby intent"),
+            FConsoleCommandWithArgsDelegate::CreateLambda([this, Command = FString(TEXT("lobby-")) + Verb](const TArray<FString>& Args)
+            {
+                Queue(Command, Args);
+            })));
+    }
     Commands.Add(IConsoleManager::Get().RegisterConsoleCommand(TEXT("rpg.cam.level"), TEXT("Set camera level A–D"),
         FConsoleCommandWithArgsDelegate::CreateLambda([this](const TArray<FString>& Args) { Queue(TEXT("level"), Args); })));
     UE_LOG(LogRpgPlay, Display, TEXT("RpgDnd5eUnreal module loaded"));

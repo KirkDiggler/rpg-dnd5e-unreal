@@ -13,7 +13,7 @@ if [ -n "${RPGWIRE_TEST_ADDR:-}" ] && [ -n "${RPGWIRE_TEST_INFO:-}" ]; then
 else
   echo "test: RPGWIRE_TEST_ADDR not set; running the beat-reading's, board's and wire-reading's tests only"
 fi
-LOG="${TMPDIR:-/tmp}/rpg-dnd5e-unreal-tests.log"
+LOG="${RPG_TEST_LOG:-${TMPDIR:-/tmp}/rpg-dnd5e-unreal-tests.log}"
 "$UE_ROOT/Engine/Binaries/Linux/UnrealEditor-Cmd" "$ROOT/RpgDnd5eUnreal.uproject" \
   -ExecCmds="Automation RunTests $FILTER" -TestExit="Automation Test Queue Empty" \
   -ReportExportPath="$ROOT/Saved/Automation" -nullrhi -unattended -NoSound -stdout -FullStdOutLogOutput > "$LOG" 2>&1 || true

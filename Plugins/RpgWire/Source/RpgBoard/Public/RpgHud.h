@@ -9,6 +9,9 @@ class SButton;
 class SHorizontalBox;
 class SScrollBox;
 class URpgPlay;
+class URpgLobby;
+class SOverlay;
+struct FRpgLobbyModel;
 struct FRpgPanelModel;
 
 UCLASS()
@@ -19,6 +22,8 @@ class RPGBOARD_API ARpgHud final : public AHUD
 public:
     void SetStatus(const FString& Line);
     void SetPlay(URpgPlay* InPlay);
+    void SetLobby(URpgLobby* Lobby, const FRpgLobbyModel& Model);
+    void ClearLobby();
     void SetPanel(const FRpgPanelModel& Model);
     void LogPanelRects() const;
     // ScreenPos is in Slate desktop coordinates, like widget geometry.
@@ -29,7 +34,9 @@ public:
 private:
     FString Status;
     TWeakObjectPtr<URpgPlay> Play;
-    TSharedPtr<SWidget> Root;
+    TSharedPtr<SOverlay> Root;
+    TSharedPtr<SWidget> LobbyScreen;
+    FString LobbyRectName, JoinCodeInput;
     TSharedPtr<SVerticalBox> Rows;
     TSharedPtr<SVerticalBox> EventFrame;
     TSharedPtr<SScrollBox> EventList;

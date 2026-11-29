@@ -175,7 +175,7 @@ scripts/test.sh          run the tests: beat-reading and board always; the verbs
                          against the engine's test server when RPGWIRE_TEST_ADDR
                          and RPGWIRE_TEST_INFO are set
 scripts/perfile-check.py compile every hand-written .cpp on its own
-scripts/play.sh <session> run tomb, range, walk or castle using UE_SPIKE_INFO
+scripts/play.sh <scenario> run lobby, tomb, range, walk or castle using UE_SPIKE_INFO
 ```
 
 `UE_ROOT` says where the engine is, if not `~/UnrealEngine/UE_5.9`. To
@@ -185,14 +185,14 @@ is used, never a working tree.
 
 Scenario logs name `COLOUR`, `WALLS`, `GROUND`, `FLOOR`, `VIEW`, `FACTIONS` and `SHOT` as observable facts.
 
-The engine's test server is pinned to rpg-api commit `cf7c60e`, which
-serves Session, Record, and Story on the fixture listener. From the rpg-api
+The engine's test server is pinned to rpg-api commit `1ec36d969537113ffe0b8365b19d6b49f83cff15`, which
+serves Session, Record, Story, Lobby, and Character on the fixture listener. From the rpg-api
 checkout, start a fresh fixture before each scenario pass:
 
 ```sh
 git fetch origin dev
-git worktree add --detach .worktrees/s7-server cf7c60e
-cd .worktrees/s7-server
+git worktree add --detach .worktrees/s8-server 1ec36d969537113ffe0b8365b19d6b49f83cff15
+cd .worktrees/s8-server
 UE_SPIKE_ADDR=127.0.0.1:50151 UE_SPIKE_INFO="$HOME/UnrealEngine/.ue-spike-info.json" \
   go test ./internal/integration/session/ -run '^TestUESpikeServe$' -v -count=1 -timeout 3h
 ```
@@ -201,6 +201,32 @@ Wait for `UE SPIKE READY`, then use `scripts/play.sh` from the client.
 For server-backed automation, set `RPGWIRE_TEST_ADDR=127.0.0.1:50151`
 and `RPGWIRE_TEST_INFO="$HOME/UnrealEngine/.ue-spike-info.json"`.
 Stop the running fixture with `fuser -k 50151/tcp` before restarting it.
+
+## The lobby
+
+Start without seat switches to open **Character select**. Choose a character
+and press **PLAY**, or open **CREATE** to make a draft. The form sends only the
+supported draft updates and prints any engine refusal as returned. When the
+engine reports that the selected character already has a seat, choose **REJOIN**
+to return to that session.
+
+On **Lobby entry**, create a room or paste the host's code and press **JOIN**.
+On **Party**, the host can **Copy** the join code and select a dungeon. The
+member rows show host, readiness, and presence from the server. Both players
+choose **READY UP**; only the host can **START**, with everyone ready. After
+start the server has seated each character in the encounter; the client opens
+the same board and panel the developer path opens.
+
+```sh
+# Run in two terminals against the same fresh fixture.
+RPG_LOBBY_PLAYER=player-alice scripts/play.sh lobby --play
+RPG_LOBBY_PLAYER=player-bob   scripts/play.sh lobby --play
+```
+
+`UE_SPIKE_INFO` supplies the fixture address to the script. `RPG_LOBBY_PLAYER`
+selects the Dev identity; the default is `player-alice`. The four older
+scenarios still take `-RpgAddr`, `-RpgSession`, `-RpgMember`, and `-RpgPlayer`
+as the developer path; those switches bypass the lobby.
 
 ## Rules this repository keeps
 

@@ -8,9 +8,13 @@
 #include "Framework/Application/SlateApplication.h"
 #include "HAL/IConsoleManager.h"
 #include "RpgLook.h"
+#include "RpgLobbyModel.h"
 #include "RpgPlay.h"
 #include "Styling/CoreStyle.h"
 #include "Widgets/Input/SButton.h"
+#include "Widgets/Input/SComboBox.h"
+#include "Widgets/Input/SEditableTextBox.h"
+#include "Widgets/Input/SNumericEntryBox.h"
 #include "Widgets/Layout/SBorder.h"
 #include "Widgets/Layout/SBox.h"
 #include "Widgets/Layout/SScrollBox.h"
@@ -62,6 +66,7 @@ void ARpgHud::SetPanel(const FRpgPanelModel& Model)
     Panel = MakeShared<FRpgPanelModel>(Model);
     if (!GEngine || !GEngine->GameViewport) return;
     const bool bAttach = !Root;
+    ClearLobby();
     RebuildWidgets(Model);
     if (bAttach) GEngine->GameViewport->AddViewportWidgetContent(Root.ToSharedRef(), 10);
 }
@@ -74,12 +79,9 @@ void ARpgHud::SelectDebug(bool bDebug)
 
 void ARpgHud::RebuildWidgets(const FRpgPanelModel& Model)
 {
-    if (!Root)
-    {
-        Root = SNew(SOverlay).Visibility(EVisibility::SelfHitTestInvisible)
-            + SOverlay::Slot().HAlign(HAlign_Fill).VAlign(VAlign_Bottom).Padding(12.f)
-            [ SNew(SBorder).BorderImage(&PanelBrush).Padding(10.f)[ SAssignNew(Rows, SVerticalBox) ] ];
-    }
+    if (!Root) Root = SNew(SOverlay).Visibility(EVisibility::SelfHitTestInvisible);
+    if (!Rows) Root->AddSlot().HAlign(HAlign_Fill).VAlign(VAlign_Bottom).Padding(12.f)
+        [SNew(SBorder).BorderImage(&PanelBrush).Padding(10.f)[SAssignNew(Rows, SVerticalBox)]];
     const float Scale = FMath::Max(RpgLook::kHudMinScale, FSlateApplication::Get().GetApplicationScale());
     FSlateFontInfo Font = FCoreStyle::Get().GetWidgetStyle<FTextBlockStyle>("NormalText").Font;
     Font.Size *= Scale;
@@ -184,6 +186,16 @@ void ARpgHud::LogPanelRects() const
             FMath::RoundToInt32(Start.X), FMath::RoundToInt32(Start.Y), FMath::RoundToInt32(End.X), FMath::RoundToInt32(End.Y));
         }
     };
+    if (LobbyScreen)
+    {
+        const auto Area = PanelArea(*LobbyScreen);
+        if (Area.bIsValid)
+        {
+            const FVector2D Start = Area.Min - Origin, End = Area.Max - Origin;
+            UE_LOG(LogRpgPlay, Display, TEXT("PANEL lobby %s %d %d %d %d"), *LobbyRectName,
+                FMath::RoundToInt32(Start.X), FMath::RoundToInt32(Start.Y), FMath::RoundToInt32(End.X), FMath::RoundToInt32(End.Y));
+        }
+    }
     if (Bar) LogArea(*Bar, false, 0);
     if (EventList) LogArea(*EventList, true, VisibleEvents);
     for (const auto& Entry : Buttons)
@@ -216,6 +228,7 @@ void ARpgHud::DrawHUD()
 void ARpgHud::EndPlay(const EEndPlayReason::Type Reason)
 {
     if (Root && GEngine && GEngine->GameViewport) GEngine->GameViewport->RemoveViewportWidgetContent(Root.ToSharedRef());
+    ClearLobby();
     Root.Reset();
     Rows.Reset();
     EventFrame.Reset();
@@ -295,3 +308,190 @@ bool FCommitRightTest::RunTest(const FString& Parameters)
     return !HasAnyErrors();
 }
 #endif
+
+void ARpgHud::ClearLobby()
+{
+    if (Root && LobbyScreen) Root->RemoveSlot(LobbyScreen.ToSharedRef());
+    LobbyScreen.Reset();
+    LobbyRectName.Reset();
+    JoinCodeInput.Reset();
+}
+
+void ARpgHud::SetLobby(URpgLobby* Lobby, const FRpgLobbyModel& Model)
+{
+    if (!GEngine || !GEngine->GameViewport) return;
+    const bool bAttach = !Root;
+    if (!Root) Root = SNew(SOverlay).Visibility(EVisibility::SelfHitTestInvisible);
+    if (LobbyScreen) Root->RemoveSlot(LobbyScreen.ToSharedRef());
+    const TWeakObjectPtr<URpgLobby> Weak(Lobby);
+    const auto RowsBox = SNew(SVerticalBox).IsEnabled(!Model.bBusy);
+    const auto Label = [](const FString& Text) {
+        return SNew(STextBlock).Text(FText::FromString(Text)).AutoWrapText(true);
+    };
+    const auto Action = [Weak](const FString& Name, TFunction<void(URpgLobby&)> Intent, bool bEnabled = true, const FString& Why = FString()) {
+        return SNew(SButton).Text(FText::FromString(Name)).IsEnabled(bEnabled).ToolTipText(FText::FromString(Why))
+            .OnClicked_Lambda([Weak, Intent = MoveTemp(Intent)] {
+                if (auto* Owner = Weak.Get()) Intent(*Owner);
+                return FReply::Handled();
+            });
+    };
+    const auto Add = [&RowsBox](const TSharedRef<SWidget>& Widget) {
+        RowsBox->AddSlot().AutoHeight().Padding(0.f, 3.f)[Widget];
+    };
+    const auto ComboBox = [Label](const FString& Placeholder, const FString& Current, const TArray<FRpgLobbyOption>& Options,
+                            TFunction<void(const FString&)> Pick, bool bEnabled = true) -> TSharedRef<SWidget> {
+        using FOption = TSharedPtr<FRpgLobbyOption>;
+        const auto Source = MakeShared<TArray<FOption>>();
+        FOption Selected;
+        for (const auto& Option : Options)
+        {
+            const auto Item = MakeShared<FRpgLobbyOption>(Option);
+            Source->Add(Item);
+            if (Option.Ref == Current) Selected = Item;
+        }
+        const auto Caption = Label(Selected ? Selected->Name : Placeholder);
+        return SNew(SComboBox<FOption>).OptionsSource(&Source.Get()).InitiallySelectedItem(Selected).IsEnabled(bEnabled)
+            .OnGenerateWidget_Lambda([Label](FOption Item) -> TSharedRef<SWidget> { return Label(Item ? Item->Name : FString()); })
+            .OnSelectionChanged_Lambda([Source, Pick = MoveTemp(Pick), Caption](FOption Item, ESelectInfo::Type How) {
+                if (Item && How != ESelectInfo::Direct && Source->Contains(Item))
+                {
+                    Caption->SetText(FText::FromString(Item->Name));
+                    Pick(Item->Ref);
+                }
+            })[Caption];
+    };
+    switch (Model.Screen)
+    {
+    case ERpgLobbyScreen::Characters:
+        LobbyRectName = TEXT("character");
+        Add(Label(TEXT("CHARACTER SELECT")));
+        for (const auto& Figure : Model.Characters)
+        {
+            FString Class = Figure.Class;
+            Class.RemoveFromStart(TEXT("CLASS_"));
+            Add(SNew(SHorizontalBox)
+                + SHorizontalBox::Slot().FillWidth(1.f).VAlign(VAlign_Center)
+                    [Label(FString::Printf(TEXT("%s · %s · Level %d"), *Figure.Name, *Class, Figure.Level))]
+                + SHorizontalBox::Slot().AutoWidth()
+                    [Action(TEXT("PLAY"), [Id = Figure.Id](URpgLobby& Owner) { Owner.PlayCharacter(Id); })]);
+        }
+        if (!Model.ResumeSession.IsEmpty())
+        {
+            Add(Label(FString::Printf(TEXT("You have a seat in %s"), *Model.ResumeSession)));
+            Add(Action(TEXT("REJOIN"), [](URpgLobby& Owner) { Owner.Resume(); }));
+        }
+        Add(Action(TEXT("CREATE"), [](URpgLobby& Owner) { Owner.BeginCreate(); }));
+        break;
+    case ERpgLobbyScreen::Draft:
+    {
+        LobbyRectName = TEXT("draft");
+        Add(Label(TEXT("CREATE CHARACTER")));
+        using FSetter = void (URpgLobby::*)(FString);
+        for (const auto& Field : Model.DraftFields())
+        {
+            FString Current;
+            FSetter Set = nullptr;
+            const TArray<FRpgLobbyCatalogItem>* Options = nullptr;
+            if (Field == TEXT("name")) { Current = Model.Draft.Name; Set = &URpgLobby::SetDraftName; }
+            else if (Field == TEXT("race")) { Current = Model.Draft.Race; Set = &URpgLobby::SetDraftRace; Options = &Model.Draft.Races; }
+            else if (Field == TEXT("class")) { Current = Model.Draft.Class; Set = &URpgLobby::SetDraftClass; Options = &Model.Draft.Classes; }
+            else if (Field == TEXT("background")) { Current = Model.Draft.Background; Set = &URpgLobby::SetDraftBackground; Options = &Model.Draft.Backgrounds; }
+            if (Field == TEXT("ability scores"))
+            {
+                static const TCHAR* Labels[] = {TEXT("STR"), TEXT("DEX"), TEXT("CON"), TEXT("INT"), TEXT("WIS"), TEXT("CHA")};
+                const auto Scores = SNew(SHorizontalBox);
+                for (int32 Index = 0; Index < UE_ARRAY_COUNT(Labels); ++Index)
+                {
+                    Scores->AddSlot().FillWidth(1.f).Padding(1.f)
+                        [SNew(SVerticalBox)
+                            + SVerticalBox::Slot().AutoHeight()[Label(Labels[Index])]
+                            + SVerticalBox::Slot().AutoHeight()[SNew(SNumericEntryBox<int32>).MinDesiredValueWidth(25.f)
+                                .Value_Lambda([Weak, Index]() -> TOptional<int32> {
+                                    if (const auto* Owner = Weak.Get()) return Owner->Model().Draft.Scores[Index];
+                                    return {};
+                                }).OnValueChanged_Lambda([Weak, Index](int32 Value) {
+                                    if (auto* Owner = Weak.Get()) Owner->SetDraftScore(Index, Value);
+                                })]];
+                }
+                Add(Label(Field));
+                Add(Scores);
+                continue;
+            }
+            if (!Set) continue;
+            Add(Label(Field));
+            const auto Pick = [Weak, Set](const FString& Value) { if (auto* Owner = Weak.Get()) (Owner->*Set)(Value); };
+            if (Options && !Options->IsEmpty())
+            {
+                TArray<FRpgLobbyOption> Items;
+                for (const auto& Option : *Options) Items.Add(Option.Item);
+                Add(ComboBox(Field, Current, Items, Pick));
+            }
+            else if (Field == TEXT("name")) Add(SNew(SEditableTextBox).Text(FText::FromString(Current)).OnTextChanged_Lambda(
+                [Pick](const FText& Value) { Pick(Value.ToString()); }));
+            else Add(SNew(SEditableTextBox).Text(FText::FromString(Current)).OnTextCommitted_Lambda(
+                [Pick](const FText& Value, ETextCommit::Type) { Pick(Value.ToString()); }));
+            for (const auto& Choice : Model.Draft.VisibleChoices(Field))
+            {
+                Add(Label(Choice.Name.IsEmpty() ? Choice.Id : Choice.Name));
+                const auto* Picks = Model.Draft.Picks.Find(Choice.Id);
+                if (Choice.Options.IsEmpty()) Add(Label(TEXT("The engine did not list choices for this field.")));
+                for (int32 Index = 0; Index < Choice.Count && !Choice.Options.IsEmpty(); ++Index)
+                    Add(ComboBox(TEXT("Choose"), Picks && Picks->IsValidIndex(Index) ? (*Picks)[Index] : FString(), Choice.Options,
+                        [Weak, Id = Choice.Id, Index](const FString& Ref) {
+                            if (auto* Owner = Weak.Get()) Owner->SetDraftChoice(Id, Index, Ref);
+                        }));
+            }
+        }
+        Add(Action(TEXT("CREATE"), [](URpgLobby& Owner) { Owner.FinalizeDraft(); }));
+        Add(Action(TEXT("Back"), [](URpgLobby& Owner) { Owner.Leave(); }));
+        break;
+    }
+    case ERpgLobbyScreen::Entry:
+        LobbyRectName = TEXT("entry");
+        Add(Action(TEXT("CREATE LOBBY"), [](URpgLobby& Owner) { Owner.CreateLobby(); }));
+        Add(SNew(SHorizontalBox)
+            + SHorizontalBox::Slot().FillWidth(1.f)[SNew(SEditableTextBox).Text(FText::FromString(JoinCodeInput))
+                .HintText(FText::FromString(TEXT("paste a join code")))
+                .OnTextChanged_Lambda([this](const FText& Value) { JoinCodeInput = Value.ToString(); })]
+            + SHorizontalBox::Slot().AutoWidth()[Action(TEXT("JOIN"), [this](URpgLobby& Owner) { Owner.JoinByCode(JoinCodeInput); })]);
+        Add(Action(TEXT("Back"), [](URpgLobby& Owner) { Owner.Leave(); }));
+        break;
+    case ERpgLobbyScreen::Party:
+    {
+        LobbyRectName = TEXT("party");
+        Add(Label(TEXT("PARTY")));
+        Add(SNew(SHorizontalBox)
+            + SHorizontalBox::Slot().FillWidth(1.f)[Label(FString(TEXT("Join code: ")) + Model.Code)]
+            + SHorizontalBox::Slot().AutoWidth()[Action(TEXT("Copy"), [](URpgLobby& Owner) { Owner.CopyCode(); })]);
+        bool bReady = false;
+        for (const auto& Member : Model.Members)
+        {
+            const bool bYou = Member.Player == Model.Player;
+            if (bYou) bReady = Member.bReady;
+            Add(Label(Member.Name + (Member.bHost ? TEXT(" · Host") : TEXT("")) + (bYou ? TEXT(" · You") : TEXT(""))
+                + (Member.bReady ? TEXT(" · Ready") : TEXT(" · Not ready"))
+                + (Member.bConnected ? TEXT(" · Connected") : TEXT(" · Disconnected"))));
+        }
+        const bool bHost = Model.Player == Model.Host;
+        Add(Label(TEXT("Dungeon")));
+        TArray<FRpgLobbyOption> Dungeons;
+        for (const auto& Dungeon : Model.Dungeons) Dungeons.Add({Dungeon.Key, Dungeon.Name});
+        Add(ComboBox(TEXT("Choose a dungeon"), Model.ChosenDungeon, Dungeons,
+            [Weak](const FString& Key) { if (auto* Owner = Weak.Get()) Owner->ChooseDungeon(Key); }, bHost && !Dungeons.IsEmpty()));
+        Add(Action(bReady ? TEXT("UNREADY") : TEXT("READY UP"), [bReady](URpgLobby& Owner) { Owner.SetReady(!bReady); }, Model.bStreaming));
+        if (bHost)
+        {
+            const FString Why = Model.StartRefusal();
+            Add(Action(TEXT("START"), [](URpgLobby& Owner) { Owner.Start(); }, Why.IsEmpty(), Why));
+            if (!Why.IsEmpty()) Add(Label(Why));
+        }
+        Add(Action(TEXT("Back"), [](URpgLobby& Owner) { Owner.Leave(); }));
+        break;
+    }
+    }
+    if (!Model.Error.IsEmpty()) Add(Label(Model.Error));
+    LobbyScreen = SNew(SBox).WidthOverride(500.f).MaxDesiredHeight(600.f)
+        [SNew(SBorder).BorderImage(&PanelBrush).Padding(14.f)[SNew(SScrollBox) + SScrollBox::Slot()[RowsBox]]];
+    Root->AddSlot().HAlign(HAlign_Center).VAlign(VAlign_Center)[LobbyScreen.ToSharedRef()];
+    if (bAttach) GEngine->GameViewport->AddViewportWidgetContent(Root.ToSharedRef(), 10);
+}
