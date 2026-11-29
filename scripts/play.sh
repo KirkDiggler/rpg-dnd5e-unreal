@@ -6,7 +6,7 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 UE_ROOT="${UE_ROOT:-$HOME/UnrealEngine/UE_5.9}"
 SCENARIO="${1:-}"
 MODE="${2:-}"
-usage() { echo 'usage: scripts/play.sh <tomb|range|walk|castle> [--play]' >&2; exit 1; }
+usage() { echo 'usage: scripts/play.sh <tomb|range|walk|castle|lobby> [--play]' >&2; exit 1; }
 [ "$#" -le 2 ] && { [ -z "$MODE" ] || [ "$MODE" = --play ]; } || usage
 
 case "$SCENARIO" in
@@ -14,13 +14,70 @@ case "$SCENARIO" in
   range)  MEMBER_KEY=archer;  EXIT_AT=6;  ACTS='rpg.play.click 4 1 @3' ;;
   walk)   MEMBER_KEY=walker;  EXIT_AT=10; ACTS='rpg.play.click 3 1 @3,rpg.play.where ue-walker @8' ;;
   castle) MEMBER_KEY=castle_member; EXIT_AT=39; ACTS='' ;;
+  lobby)  ;;
   *) usage ;;
 esac
 
-HOST_KEY="${MEMBER_KEY}_host"
-if [ "$SCENARIO" = castle ]; then HOST_KEY=castle_host; fi
 INFO="${UE_SPIKE_INFO:-$HOME/UnrealEngine/.ue-spike-info.json}"
 read_key() { jq -er --arg key "$1" '.[$key] | strings | select(length > 0)' "$INFO"; }
+
+# Called by play.sh after the shared env/config parsing.
+if [ "$SCENARIO" = lobby ]; then
+  ADDR="$(read_key addr)" || { echo "FAIL fixture info ($INFO)"; exit 1; }
+  OUT="$ROOT/Saved/PlayShots"
+  mkdir -p "$OUT"
+  EDITOR=("$UE_ROOT/Engine/Binaries/Linux/UnrealEditor-Cmd" "$ROOT/RpgDnd5eUnreal.uproject"
+    /Engine/Maps/Entry -game -NoSound -stdout -FullStdOutLogOutput)
+  export RPG_LOBBY_ADDR="$ADDR"
+  export RPG_LOBBY_PLAYER="${RPG_LOBBY_PLAYER:-player-alice}"
+  export RPG_LOBBY_PLAY_SHOT="$OUT/lobby-play.png"
+  if [ "$MODE" = --play ]; then
+    exec "${EDITOR[@]}" -windowed -ResX=1280 -ResY=720
+  fi
+  LOG="$OUT/lobby.log"
+  rm -f "$OUT"/lobby-{character,entry,party,play}.png
+  CMDS="rpg.lobby.shot '$OUT/lobby-character.png' @2,rpg.lobby.create @3"
+  CMDS+=",rpg.lobby.create Alice RACE_HUMAN CLASS_BARBARIAN BACKGROUND_HERMIT @6"
+  CMDS+=",rpg.lobby.play @9,rpg.lobby.shot '$OUT/lobby-entry.png' @11,rpg.lobby.create-lobby @12"
+  CMDS+=",rpg.lobby.ready @15,rpg.lobby.dungeon the-mad-king @16,rpg.lobby.shot '$OUT/lobby-party.png' @18"
+  CMDS+=",rpg.lobby.start @19,rpg.play.exit @25,rpg.lobby.exit @26"
+  RESULT=0
+  timeout --kill-after=5s 90s "${EDITOR[@]}" -RenderOffscreen -ResX=1280 -ResY=720 -unattended "-ExecCmds=$CMDS" > "$LOG" 2>&1 || RESULT=$?
+  FAILS=0
+  if awk '
+    /LogRpgPlay: Display: / {
+      sub(/^.*LogRpgPlay: Display: /, ""); sub(/\r$/, "")
+      if ($1 == "LOBBY" && $2 == "start") { encounter=$3; sub(/^encounter=/, "", encounter) }
+      if ($1 == "SEAT") { member=$2; seat=$3; sub(/^session=/, "", seat) }
+      if ($1 == "PLAY" && $2 ~ /^addr=/) { play=$3; played=$4; sub(/^session=/, "", play) }
+      if ($1 == "FIGURE" && "member=" $2 == member && $3 ~ /^native=\/Game\/PolygonFantasyKingdom\//) native=1
+      if ($1 == "PIXEL" && $2 ~ /^cell-/) floor=1
+    }
+    END { exit !(encounter != "" && encounter == seat && seat == play && member == played && native && floor) }
+  ' "$LOG" && [ -s "$OUT/lobby-play.png" ]; then echo 'PASS lobby seat'; else echo 'FAIL lobby seat'; FAILS=1; fi
+  if awk '
+    /LogRpgPlay: Display: / {
+      sub(/^.*LogRpgPlay: Display: /, ""); sub(/\r$/, "")
+      if ($1 == "PANEL" && $2 == "lobby" && $6 > $4 && $7 > $5) rect=$3
+      if ($1 == "SHOT" && rect != "" && $0 ~ ("/lobby-" rect "\\.png$")) shots[rect]=1
+      if ($1 == "LOBBY" && $2 == "dungeon" && $3 != "") dungeon=1
+      if ($1 == "LOBBY" && $2 == "created" && $4 ~ /^code=.+/) code=1
+      if ($1 == "LOBBY" && $2 == "draft" && $3 == "finalized") created=1
+    }
+    END { exit !(shots["character"] && shots["entry"] && shots["party"] && dungeon && code && created) }
+  ' "$LOG" && [ -s "$OUT/lobby-character.png" ] && [ -s "$OUT/lobby-entry.png" ] && [ -s "$OUT/lobby-party.png" ]; then
+    echo 'PASS lobby screens'
+  else
+    echo 'FAIL lobby screens'
+    FAILS=1
+  fi
+  printf 'lobby: editor result=%s; log: %s; frames: %s\n' "$RESULT" "$LOG" "$OUT"
+  [ "$RESULT" -eq 0 ] && [ "$FAILS" -eq 0 ]
+  exit $?
+fi
+
+HOST_KEY="${MEMBER_KEY}_host"
+if [ "$SCENARIO" = castle ]; then HOST_KEY=castle_host; fi
 if ! ADDR="$(read_key addr)" || ! SESSION="$(read_key "$SCENARIO")" ||
    ! MEMBER="$(read_key "$MEMBER_KEY")" || ! PLAYER="$(read_key "$HOST_KEY")"; then
   echo "FAIL fixture info ($INFO)"
