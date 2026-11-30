@@ -31,10 +31,14 @@ public:
     bool CloseHistory();
     // ScreenPos is in Slate desktop coordinates, like widget geometry.
     bool PointerIsOverPanel(const FVector2D& ScreenPos) const;
+    void PostRender() override;
     void DrawHUD() override;
     void EndPlay(const EEndPlayReason::Type Reason) override;
 
 private:
+    void DrawRoll();
+    uint64 DrawnRoll = 0;
+    float RollProgress = 0.f;
     FString Status;
     TWeakObjectPtr<URpgPlay> Play;
     TSharedPtr<SOverlay> Root;

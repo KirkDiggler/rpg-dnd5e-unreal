@@ -9,6 +9,7 @@ inline constexpr float kRpgEaseSeconds = 0.5f, kRpgDeadZone = 0.4f;
 inline constexpr float kRpgTiltMinDeg = -80.f, kRpgTiltMaxDeg = -20.f;
 inline constexpr float kRpgRotateDegPerSecond = 70.f;
 inline constexpr int32 kRpgDefaultLevel = 1;
+inline constexpr float kRollAnimationSeconds = 0.85f, kRollCardWidth = 340.f, kRollRadius = 15.f;
 inline constexpr float kHudMinScale = 1.5f;
 inline constexpr float kCueWidth = 320.f, kCueHeight = 50.f;
 inline constexpr float kReaderWidth = 555.f, kReaderHeight = 450.f;

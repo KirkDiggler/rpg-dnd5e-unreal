@@ -8,6 +8,7 @@
 RPGBOARD_API DECLARE_LOG_CATEGORY_EXTERN(LogRpgPlay, Log, All);
 
 class ARpgBoard;
+namespace rpgwire { struct Act; }
 
 struct FRpgVerbButton
 {
@@ -27,6 +28,14 @@ struct FRpgStoryCheck
     TOptional<bool> Beaten;
     TArray<int32> Faces;
     TArray<TPair<FString, int32>> Modifiers;
+    FString Summary(bool AgainstAC) const
+    {
+        FString Line = DieSize ? FString::Printf(TEXT("d%d: %d"), DieSize, Total) :
+            (Label.IsEmpty() ? FString() : Label + TEXT(" ")) + FString::FromInt(Total);
+        if (Against) Line += (AgainstAC ? FString(TEXT(" vs AC ")) : FString(TEXT(" vs DC "))) + FString::FromInt(*Against);
+        if (Beaten && !AgainstAC) Line += *Beaten ? TEXT(" — beaten") : TEXT(" — not beaten");
+        return Line;
+    }
 };
 
 struct FRpgStoryEntry
@@ -34,6 +43,7 @@ struct FRpgStoryEntry
     FString Group, Who, Kind, Sentence, Words, OtherRoll;
     TOptional<FRpgStoryCheck> Check;
     bool bCue = false;
+    bool bAttackCheck = false;
 };
 
 struct FRpgLineChoice
@@ -42,6 +52,19 @@ struct FRpgLineChoice
     uint64 Revision = 0;
     bool bEnabled = false;
     bool operator==(const FRpgLineChoice&) const = default;
+};
+
+enum class ERpgRollPhase { Hidden, Waiting, Rolling, Settled };
+struct FRpgRollResult
+{
+    FRpgStoryCheck Check;
+    FString Verdict;
+};
+struct FRpgRollCard
+{
+    uint64 Ticket = 0;
+    ERpgRollPhase Phase = ERpgRollPhase::Hidden;
+    TOptional<FRpgRollResult> Result;
 };
 
 struct FRpgPanelModel
@@ -56,6 +79,7 @@ struct FRpgPanelModel
     TArray<FRpgLineChoice> Choices;
     ERpgRestart Restart = ERpgRestart::Hidden;
     FString RestartError;
+    FRpgRollCard Roll;
 };
 
 struct RPGBOARD_API FRpgTarget
@@ -74,6 +98,7 @@ public:
     using FPanel = TFunction<void(const FRpgPanelModel&)>;
     FPanel OnPanel;
     void Wait();
+    void FinishRoll(uint64 Ticket);
     using FStatus = TFunction<void(const FString&)>;
     using FReady = TFunction<void(bool Ok, const FString& Detail)>;
     using FLeft = TFunction<void()>;
@@ -113,6 +138,10 @@ private:
     void RefreshLayout(const FLayoutFrame& Frame);
     void QueueFloor(const FString& Id, TArray<FIntPoint> Cells);
     void ReleaseFloor();
+    friend class FOneRollRevealTest;
+    uint64 BeginRoll(const FString& Target);
+    void AcceptStory(const rpgwire::Act& Event);
+    void ApplyObservedStanding(const FString& Id);
     friend class FRpgFloorLandingsTest;
     void AcceptViewRead(const FString& Ahead, uint64 Boundary, FViewFrame Frame);
     void QueueView(uint64 Boundary, FViewFrame Frame);

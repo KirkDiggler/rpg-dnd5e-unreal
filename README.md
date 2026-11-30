@@ -37,6 +37,13 @@ During a walk those changes follow the seated figure’s landings, not a timer.
 cursor, the client catches up and reads again. It does not reconstruct missed
 intermediate positions from the raw record.
 
+For this seat’s own attack, a single roll presentation holds the target’s
+observed fall and the new history rows from click until the die settles. Its
+card shows the server’s kept face and total; the cue and reader use the seat
+story, where the attack and a separately disclosed fall share a cause. A hit
+does not imply a fall. Late sightings remain late, and rejoining a seat does
+not replay old attacks as new rolls. This does not synchronize witnesses’ dice.
+
 | Input | Action |
 | --- | --- |
 | Left click | Walk to a known cell or swing at a seen figure |

@@ -60,12 +60,20 @@ namespace
 }
 
 void ARpgHud::SetStatus(const FString& Line) { Status = Line; }
-void ARpgHud::SetPlay(URpgPlay* InPlay) { Play = InPlay; }
+void ARpgHud::SetPlay(URpgPlay* InPlay)
+{
+    if (Play.Get() != InPlay) { DrawnRoll = 0; RollProgress = 0.f; }
+    Play = InPlay;
+}
 
 void ARpgHud::SetPanel(const FRpgPanelModel& Model)
 {
     Panel = MakeShared<FRpgPanelModel>(Model);
-    if (!GEngine || !GEngine->GameViewport) return;
+    if (!GEngine || !GEngine->GameViewport || !FApp::CanEverRender())
+    {
+        if (Play.IsValid() && Model.Roll.Phase == ERpgRollPhase::Rolling) Play->FinishRoll(Model.Roll.Ticket);
+        return;
+    }
     const bool bAttach = !Root;
     ClearLobby();
     RebuildWidgets(Model);
@@ -214,9 +222,50 @@ void ARpgHud::LogPanelRects() const
     }
 }
 
+void ARpgHud::PostRender()
+{
+    if ((!bShowHUD || bShowDebugInfo || !Canvas) && Panel && Panel->Roll.Phase == ERpgRollPhase::Rolling && Play.IsValid())
+        Play->FinishRoll(Panel->Roll.Ticket); // no visible die to wait for
+    Super::PostRender();
+}
+
+void ARpgHud::DrawRoll()
+{
+    if (!Canvas || !Panel || !Play.IsValid() || !GEngine) return;
+    auto Card = Panel->Roll;
+    if (Card.Phase != ERpgRollPhase::Rolling && Card.Phase != ERpgRollPhase::Settled) return;
+    if (DrawnRoll != Card.Ticket) { DrawnRoll = Card.Ticket; RollProgress = 0.f; }
+    // The settled frame draws the supplied total, never a turning die with
+    // the newly released history already visible in the Slate overlay.
+    if (Card.Phase == ERpgRollPhase::Rolling && RollProgress >= 1.f)
+    {
+        Play->FinishRoll(Card.Ticket);
+        Card = Panel->Roll;
+    }
+    const bool Rolling = Card.Phase == ERpgRollPhase::Rolling;
+    const float X = FMath::Max(4.f, Canvas->ClipX - RpgLook::kRollCardWidth - 16.f), Y = 16.f;
+    DrawRect(RpgLook::kHistoryPanel, X,Y,RpgLook::kRollCardWidth,48.f);
+    const float A = Rolling ? (1.f-FMath::Square(1.f-RollProgress))*2.f*PI : 0.f;
+    auto Corner = [&](int32 I) { return FVector2D(X+25.f,Y+24.f) + RpgLook::kRollRadius * FVector2D(FMath::Sin(A+I*PI/3.f),FMath::Cos(A+I*PI/3.f)); };
+    auto Edge = [&](int32 I, int32 J) { const auto P = Corner(I), Q = Corner(J); DrawLine(P.X,P.Y,Q.X,Q.Y,RpgLook::kHistoryGold,2.f); };
+    for (int I=0; I<6; ++I) { Edge(I,I+1); if (I%2 == 0) Edge(I,I+2); }
+    FString Caption = TEXT("Rolling attack…");
+    if (Card.Result)
+    {
+        const auto& Value = *Card.Result;
+        Caption = FString::Printf(TEXT("d20: %d   ·   %s   ·   %s"), Value.Check.Faces[0], *Value.Check.Summary(true), *Value.Verdict);
+    }
+    DrawText(Caption, FLinearColor::White, X+52.f,Y+15.f,GEngine->GetMediumFont());
+    if (Rolling)
+    {
+        RollProgress = FMath::Min(1.f,RollProgress + FMath::Min(0.1f,GetWorld()->GetDeltaSeconds()) / RpgLook::kRollAnimationSeconds);
+    }
+}
+
 void ARpgHud::DrawHUD()
 {
     Super::DrawHUD();
+    DrawRoll();
     if (Root)
     {
         if (Panel && bRecordVisible != ShowRecord()) { const auto Previous = Panel; SetPanel(*Previous); }
