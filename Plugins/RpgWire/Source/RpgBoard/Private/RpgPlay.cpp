@@ -1271,6 +1271,8 @@ bool FInspectorFloorTest::RunTest(const FString&)
     TestTrue(TEXT("actual floor consumer released at step two"), TraceShows(Play,TEXT("batch22"),TEXT("(2,0)"),TEXT("board added 2")));
     Board->Tick(.41f); Play->QueueFloor(TEXT("batch23"), {{4,3}});
     TestTrue(TEXT("a late batch does not claim a new footfall"), TraceShows(Play,TEXT("batch23"),TEXT("already landed"),TEXT("board added 1")));
+    Play->QueueFloor(TEXT("batch24"), {{4,3}});
+    TestTrue(TEXT("a second observation of known floor reports no draw"), TraceShows(Play,TEXT("batch24"),TEXT("already landed"),TEXT("already known; no draw")));
     World->DestroyWorld(false); return !HasAnyErrors();
 }
 

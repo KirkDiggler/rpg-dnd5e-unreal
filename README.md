@@ -88,8 +88,20 @@ and refusals. The player reader never draws from Debug.
 **Playback inspector (development only).** Open the Unreal console and enter
 `rpg.play.inspector 1`, even *after* rounding a corner or swinging. Look for
 `Floor #…` rows: the number of hexes this seat received, the walk and landing
-cell they waited for, then how many the board actually added. `already landed`
-means no new footstep was needed. `Roll N` identifies one local die: a story
+cell they waited for, then how many the board actually added. Two waits mean
+different things:
+
+- `waiting for record`: the seat received the hexes, but the client hasn't read
+  far enough in the ordered record to match them to a step. `record available`
+  means it has; neither message says the figure has landed.
+- `waiting · walk … / landing …`: the step is known. The board waits for the
+  figure to reach that hex. If the step has `already landed`, it needn't wait.
+
+At startup there may be `no pending step`. If the opening atlas already
+contains every hex in the batch, `already known; no draw` means the board
+had nothing to add. Receiving five hexes does not mean drawing five new ones.
+
+`Roll N` identifies one local die: a story
 entry can be held for it, or reach history on receipt with no die to wait for.
 `history +N` counts the ordered entries released, not damage. A hidden/skipped
 die never reports a visible settle. These rows describe game-thread release,
