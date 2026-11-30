@@ -27,6 +27,8 @@
 namespace
 {
 #if !UE_BUILD_SHIPPING
+    TAutoConsoleVariable<int32> InspectorPage(TEXT("rpg.play.inspector"), 0,
+        TEXT("Playback inspector: 0 off, 1 latest, 2 and up older pages"));
     TAutoConsoleVariable<int32> RecordHud(TEXT("rpg.hud.record"), 0, TEXT("Show the last eight record beats or refusals"));
 #endif
     bool ShowRecord()
@@ -111,8 +113,29 @@ void ARpgHud::ShowRestart(const FRpgPanelModel& Model)
 void ARpgHud::RebuildWidgets(const FRpgPanelModel& Model)
 {
     if (!Root) Root = SNew(SOverlay).Visibility(EVisibility::SelfHitTestInvisible);
-    if (!Rows) Root->AddSlot().HAlign(HAlign_Fill).VAlign(VAlign_Bottom).Padding(12.f)
-        [SNew(SBorder).BorderImage(&PanelBrush).Padding(10.f)[SAssignNew(Rows, SVerticalBox)]];
+    if (!Rows)
+    {
+        Root->AddSlot().HAlign(HAlign_Fill).VAlign(VAlign_Bottom).Padding(12.f)
+            [SNew(SBorder).BorderImage(&PanelBrush).Padding(10.f)[SAssignNew(Rows, SVerticalBox)]];
+#if !UE_BUILD_SHIPPING
+        Root->AddSlot().HAlign(HAlign_Right).VAlign(VAlign_Top).Padding(12.f,76.f,12.f,0.f)
+        [SNew(SBorder).BorderImage(&PanelBrush).Padding(8.f)
+            .Visibility_Lambda([] { return InspectorPage.GetValueOnGameThread() > 0 ? EVisibility::HitTestInvisible : EVisibility::Collapsed; })
+            [SNew(STextBlock).Font(FCoreStyle::GetDefaultFontStyle("Regular", 15)).Text_Lambda([Weak=TWeakObjectPtr<ARpgHud>(this)] {
+                const auto* Hud = Weak.Get();
+                if (!Hud || !Hud->Play.IsValid() || InspectorPage.GetValueOnGameThread() <= 0) return FText::GetEmpty();
+                const auto Lines = Hud->Play->DescribePlaybackTrace();
+                if (Lines.IsEmpty()) return FText::FromString(TEXT("Playback inspector\nWaiting for a floor reveal or an attack."));
+                constexpr int32 PageSize = 8;
+                const int32 Pages = FMath::DivideAndRoundUp(Lines.Num(),PageSize);
+                const int32 Page = FMath::Clamp(InspectorPage.GetValueOnGameThread(),1,Pages);
+                const int32 End = Lines.Num() - (Page-1)*PageSize;
+                FString Text = FString::Printf(TEXT("Playback inspector   ·   %d/%d  (1 = latest)"),Page,Pages);
+                for (int32 I=FMath::Max(0,End-PageSize); I<End; ++I) Text += TEXT("\n") + Lines[I];
+                return FText::FromString(Text);
+            })]];
+#endif
+    }
     const float Scale = FMath::Max(RpgLook::kHudMinScale, FSlateApplication::Get().GetApplicationScale());
     FSlateFontInfo Font = FCoreStyle::Get().GetWidgetStyle<FTextBlockStyle>("NormalText").Font;
     Font.Size *= Scale;
@@ -239,7 +262,7 @@ void ARpgHud::DrawRoll()
     // the newly released history already visible in the Slate overlay.
     if (Card.Phase == ERpgRollPhase::Rolling && RollProgress >= 1.f)
     {
-        Play->FinishRoll(Card.Ticket);
+        Play->FinishRoll(Card.Ticket, /*bVisibleSettle=*/true);
         Card = Panel->Roll;
     }
     const bool Rolling = Card.Phase == ERpgRollPhase::Rolling;

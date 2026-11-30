@@ -98,7 +98,8 @@ public:
     using FPanel = TFunction<void(const FRpgPanelModel&)>;
     FPanel OnPanel;
     void Wait();
-    void FinishRoll(uint64 Ticket);
+    void FinishRoll(uint64 Ticket, bool bVisibleSettle = false);
+    TArray<FString> DescribePlaybackTrace() const;
     using FStatus = TFunction<void(const FString&)>;
     using FReady = TFunction<void(bool Ok, const FString& Detail)>;
     using FLeft = TFunction<void()>;
@@ -139,6 +140,8 @@ private:
     void QueueFloor(const FString& Id, TArray<FIntPoint> Cells);
     void ReleaseFloor();
     friend class FOneRollRevealTest;
+    friend class FInspectorRollTest;
+    friend class FInspectorFloorTest;
     uint64 BeginRoll(const FString& Target);
     void AcceptStory(const rpgwire::Act& Event);
     void ApplyObservedStanding(const FString& Id);

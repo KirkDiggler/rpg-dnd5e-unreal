@@ -85,6 +85,18 @@ installed. Without it the same cue is a text button. In development builds
 only, `rpg.hud.record 1` offers a separate Debug view for raw record beats
 and refusals. The player reader never draws from Debug.
 
+**Playback inspector (development only).** Open the Unreal console and enter
+`rpg.play.inspector 1`, even *after* rounding a corner or swinging. Look for
+`Floor #…` rows: the number of hexes this seat received, the walk and landing
+cell they waited for, then how many the board actually added. `already landed`
+means no new footstep was needed. `Roll N` identifies one local die: a story
+entry can be held for it, or reach history on receipt with no die to wait for.
+`history +N` counts the ordered entries released, not damage. A hidden/skipped
+die never reports a visible settle. These rows describe game-thread release,
+not measured pixels. The inspector retains 32 transitions for this seat;
+`2` and higher page back eight at a time, `0` hides it. It sends no verb,
+reveals nothing in player history and cannot pause or advance playback.
+
 ## How the project is put together
 
 An Unreal project is a **project** that lists **modules**, each a compiled

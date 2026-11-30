@@ -1,5 +1,6 @@
 #include "RpgPlay.h"
 #include "RpgRollReveal.h"
+#include "RpgPlaybackTrace.h"
 #include "RpgDescribe.h"
 
 #include "Async/Async.h"
@@ -175,6 +176,7 @@ struct URpgPlay::FState
     TSharedPtr<rpgwire::StoryReader, ESPMode::ThreadSafe> Story;
     // These read models belong to the game thread after marshal.
     FRpgRollReveal Roll;
+    FRpgPlaybackTrace Trace;
     TArray<FRpgStoryEntry> HeldHistory;
     rpgwire::Afforded Afforded_;
     FRoster Roster;
@@ -186,7 +188,7 @@ struct URpgPlay::FState
     uint64 NextViewVersion = 0;
     TOptional<uint64> SightBoundary;
     FString RecordCursor, AwaitRecord;
-    struct FWalkCut { FString Id; uint64 Landing; };
+    struct FWalkCut { FString Id; uint64 Landing; FString Act; FIntPoint To; };
     struct FFloorBatch { FString Id; TArray<FIntPoint> Cells; };
     TArray<FWalkCut> WalkCuts; // only steps that can still affect presentation
     TArray<FFloorBatch> FloorAhead;
@@ -531,7 +533,7 @@ void URpgPlay::AcceptBeat(const FString& Beat, const FString& Fields, const FStr
             {
                 Board->Enqueue({Step});
                 if (Step.kind == FMotionStep::Kind::Walk)
-                    State->WalkCuts.Add({State->RecordCursor, Board->WalkQueued});
+                    State->WalkCuts.Add({State->RecordCursor, Board->WalkQueued, CausedBy, Step.to});
                 continue;
             }
             const TWeakObjectPtr<URpgPlay> Weak(this);
@@ -635,13 +637,23 @@ void URpgPlay::RefreshLayout(const FLayoutFrame& Frame)
 
 uint64 URpgPlay::BeginRoll(const FString& Target)
 {
-    return State->Roll.Begin(Target);
+    const uint64 Ticket = State->Roll.Begin(Target);
+    State->Trace.Add({FString::Printf(TEXT("Roll %llu"), Ticket), TEXT("Attack"), TEXT("waiting for reply"), {}});
+    return Ticket;
 }
 
-void URpgPlay::FinishRoll(uint64 Ticket)
+TArray<FString> URpgPlay::DescribePlaybackTrace() const
+{
+    return State && !bLeaving ? State->Trace.Describe() : TArray<FString>{};
+}
+
+void URpgPlay::FinishRoll(uint64 Ticket, bool bVisibleSettle)
 {
     if (bLeaving || !State || !State->Roll.End(Ticket)) return;
+    const int32 Held = State->HeldHistory.Num();
     History->Append(MoveTemp(State->HeldHistory));
+    const TCHAR* Marker = bVisibleSettle && State->Roll.Card.Result ? TEXT("die settled") : TEXT("no visible settle");
+    State->Trace.Add({FString::Printf(TEXT("Roll %llu"), Ticket), {}, Marker, FString::Printf(TEXT("history +%d"), Held)});
     const FString Id = State->Roll.Target;
     if (State->Observed.Contains(Id)) { ApplyObservedStanding(Id); ShowObservation(Id); }
     PublishStatus();
@@ -650,12 +662,26 @@ void URpgPlay::FinishRoll(uint64 Ticket)
 void URpgPlay::AcceptStory(const rpgwire::Act& Event)
 {
     // An ordered suffix, rather than hiding a strike but admitting the fall below it.
-    AppendEvent(State->Roll.Held() ? State->HeldHistory : *History, Event, Read(State->Options.member));
+    const bool Held = State->Roll.Held();
+    auto& Dest = Held ? State->HeldHistory : *History;
+    const int32 Before = Dest.Num();
+    AppendEvent(Dest, Event, Read(State->Options.member));
+    using K = rpgwire::Act::Kind;
+    if (Dest.Num() != Before && (Event.display == K::Attack || Event.display == K::Fall))
+    {
+        // A ticket names the gate, not the author of every act in the held suffix.
+        // With no gate, do not guess a previous ticket.
+        State->Trace.Add({Held ? FString::Printf(TEXT("Roll %llu"), State->Roll.Card.Ticket) : TEXT("Story"),
+            Dest.Last().Kind + TEXT(" #") + Read(Event.id).Right(8),
+            Held ? TEXT("received; held for die") : TEXT("on receipt"), Held ? TEXT("history waiting") : TEXT("history +1")});
+    }
 }
 
 void URpgPlay::QueueFloor(const FString& Id, TArray<FIntPoint> Cells)
 {
     if (Id.IsEmpty() || Cells.IsEmpty()) return;
+    State->Trace.Add({TEXT("Floor #") + Id.Right(8), FString::Printf(TEXT("received %d hexes"), Cells.Num()),
+        Id > State->RecordCursor ? TEXT("waiting for record") : TEXT("record available"), {}});
     State->FloorAhead.Add({Id, MoveTemp(Cells)});
     ReleaseFloor();
 }
@@ -672,18 +698,25 @@ void URpgPlay::ReleaseFloor()
     {
         if (Batch.Id > State->RecordCursor) break;
         uint64 At = Board->WalkLanded;
+        const FState::FWalkCut* Pending = nullptr;
         for (const auto& Cut : State->WalkCuts)
         {
             if (Cut.Id > Batch.Id) break;
-            At = Cut.Landing;
+            At = Cut.Landing; Pending = &Cut;
         }
-        Board->AtLanding(At, [Weak = TWeakObjectPtr<URpgPlay>(this), Cells = MoveTemp(Batch.Cells)] {
+        const FString Cue = TEXT("Floor #") + Batch.Id.Right(8);
+        const FString Marker = Pending ? FString::Printf(TEXT("walk %s / landing %llu %s"),
+            *Pending->Act.Right(8), At, *CellText(Pending->To)) : At ? TEXT("already landed") : TEXT("no pending step");
+        if (Pending) State->Trace.Add({Cue, TEXT("waiting"), Marker, {}});
+        Board->AtLanding(At, [Weak = TWeakObjectPtr<URpgPlay>(this), Cue, Marker, Cells = MoveTemp(Batch.Cells)] {
             auto* Play = Weak.Get();
             if (!Play || Play->bLeaving) return;
             auto& Known = Play->State->KnownCells;
             const int32 Before = Known.Num();
             for (const auto& Cell : Cells) Known.AddUnique(Cell);
-            if (Known.Num() != Before) Play->Board->BuildFloor(Known, Play->State->Start);
+            const int32 New = Known.Num() - Before;
+            if (New) Play->Board->BuildFloor(Known, Play->State->Start);
+            Play->State->Trace.Add({Cue, {}, Marker, New ? FString::Printf(TEXT("board added %d"), New) : TEXT("already known; no draw")});
         });
         ++Count;
     }
@@ -925,6 +958,9 @@ void URpgPlay::Act(FAct Request)
             if (!Play || Play->bLeaving) return;
             if (Ticket)
             {
+                if (Result && Play->State->Roll.Held() && Play->State->Roll.Card.Ticket == Ticket)
+                    Play->State->Trace.Add({FString::Printf(TEXT("Roll %llu"), Ticket), TEXT("attack result received"), {},
+                        Play->OnPanel ? TEXT("die ready") : TEXT("no HUD")});
                 if (!Result || !Play->OnPanel) Play->FinishRoll(Ticket);
                 else Play->State->Roll.Ready(Ticket, *Result);
             }
@@ -1198,6 +1234,67 @@ bool FOneRollRevealTest::RunTest(const FString&)
     seen.standing=1; Play->QueueView(0,{{seen}}); auto Second=Play->BeginRoll(Id); Play->FinishRoll(Second); Play->AcceptStory(hit);
     TestTrue(TEXT("cancellation before a roll produces no fake die"), Play->BuildPanel().Roll.Phase==ERpgRollPhase::Hidden);
     TestTrue(TEXT("hit alone never lowers the target; late story is not stranded"), !Board->Downed.FindRef(Id) && Play->History->Num()==3);
+    World->DestroyWorld(false); return !HasAnyErrors();
+}
+
+namespace
+{
+    bool TraceShows(const URpgPlay* Play, const FString& Cue, const FString& Marker, const FString& Effect)
+    {
+        return Play->DescribePlaybackTrace().ContainsByPredicate([&](const FString& Row) {
+            return Row.Contains(Cue) && Row.Contains(Marker) && Row.Contains(Effect);
+        });
+    }
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FInspectorFloorTest, "RpgBoard.PlaybackInspector.FloorExplainsItsOwnLanding", EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FInspectorFloorTest::RunTest(const FString&)
+{
+    UWorld* World = UWorld::CreateWorld(EWorldType::Game, false);
+    auto* Board = World->SpawnActor<ARpgBoard>(); auto* Play = URpgPlay::Create(Board, Board, {}, {}, {});
+    Play->State = MakeShared<URpgPlay::FState, ESPMode::ThreadSafe>(FRpgTarget{{},{},TEXT("me"),{}});
+    Play->bReady = true; Play->State->bRefreshing = true;
+    Board->SetFocus(TEXT("me")); Board->PlaceFigure(TEXT("me"), ERpgSide::Player, {0,0});
+    Board->PlaceFigure(TEXT("patrol"), ERpgSide::Npc, {0,3});
+    auto Move = [&](const TCHAR* Id, const TCHAR* Who, const int X) {
+        Play->State->RecordCursor = Id;
+        Play->AcceptBeat(TEXT("moved"), FString::Printf(TEXT("{\"member\":\"%s\",\"position\":{\"x\":%d,\"y\":0}}"), Who,X), Who);
+    };
+    Play->QueueFloor(TEXT("batch22"), {{4,1},{4,2}});
+    TestTrue(TEXT("receipt precedes marker assignment"), TraceShows(Play,TEXT("batch22"),TEXT("received"),TEXT("2 hex")));
+    Move(TEXT("batch10"),TEXT("me"),1); Move(TEXT("batch20"),TEXT("me"),2);
+    Move(TEXT("batch21"),TEXT("patrol"),4); Move(TEXT("batch30"),TEXT("me"),3);
+    TestTrue(TEXT("the observation waits for my second landing, not the patrol"), TraceShows(Play,TEXT("batch22"),TEXT("waiting"),TEXT("(2,0)")));
+    Board->Tick(0); Board->Tick(.41f);
+    TestFalse(TEXT("not released at the first landing"), TraceShows(Play,TEXT("batch22"),TEXT("board"),TEXT("added")));
+    Board->Tick(.41f);
+    TestTrue(TEXT("actual floor consumer released at step two"), TraceShows(Play,TEXT("batch22"),TEXT("(2,0)"),TEXT("board added 2")));
+    Board->Tick(.41f); Play->QueueFloor(TEXT("batch23"), {{4,3}});
+    TestTrue(TEXT("a late batch does not claim a new footfall"), TraceShows(Play,TEXT("batch23"),TEXT("already landed"),TEXT("board added 1")));
+    World->DestroyWorld(false); return !HasAnyErrors();
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FInspectorRollTest, "RpgBoard.PlaybackInspector.RollExplainsHistoryRelease", EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FInspectorRollTest::RunTest(const FString&)
+{
+    UWorld* World = UWorld::CreateWorld(EWorldType::Game,false);
+    auto* Board = World->SpawnActor<ARpgBoard>(); auto* Play = URpgPlay::Create(Board,Board,{},{},{});
+    Play->State = MakeShared<URpgPlay::FState,ESPMode::ThreadSafe>(FRpgTarget{{},{},TEXT("me"),{}});
+    const auto Ticket = Play->BeginRoll(TEXT("guard"));
+    rpgwire::Act Hit; Hit.display=rpgwire::Act::Kind::Attack; Hit.id="hitA"; Hit.subject="me"; Hit.target="guard"; Hit.detail="hit";
+    Play->AcceptStory(Hit); Play->State->Roll.Ready(Ticket,{});
+    TestTrue(TEXT("one seat hit waits on the specific die"), TraceShows(Play,TEXT("roll 1"),TEXT("hitA"),TEXT("held")));
+    auto Held = Play->DescribePlaybackTrace(); Play->FinishRoll(Ticket+1,true);
+    TestTrue(TEXT("invented settle releases nothing"), Play->DescribePlaybackTrace()==Held);
+    Play->FinishRoll(Ticket,true);
+    TestTrue(TEXT("the visible settle released the real buffered history"), TraceShows(Play,TEXT("roll 1"),TEXT("die settled"),TEXT("history +1")));
+    const auto End = Play->DescribePlaybackTrace(); Play->FinishRoll(Ticket,true);
+    TestTrue(TEXT("no double release"), Play->DescribePlaybackTrace()==End);
+    Hit.id="hitB"; Play->AcceptStory(Hit);
+    TestTrue(TEXT("late story went straight to history"), TraceShows(Play,TEXT("hitB"),TEXT("on receipt"),TEXT("history +1")));
+    const auto Second = Play->BeginRoll(TEXT("guard")); Play->State->Roll.Ready(Second,{}); Play->FinishRoll(Second);
+    TestTrue(TEXT("invisible die explicitly skipped"), TraceShows(Play,TEXT("roll 2"),TEXT("no visible settle"),TEXT("history +0")));
+    TestFalse(TEXT("skip never asserts that a settle was drawn"), TraceShows(Play,TEXT("roll 2"),TEXT("die settled"),TEXT("history")));
     World->DestroyWorld(false); return !HasAnyErrors();
 }
 
