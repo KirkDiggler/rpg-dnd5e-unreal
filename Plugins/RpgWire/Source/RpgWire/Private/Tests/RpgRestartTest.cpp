@@ -10,15 +10,29 @@ struct RestartServer
 {
     std::string room="first-lobby", run="old-run", seat="old-run";
     int abandons=0, creates=0, starts=0;
-    bool solo=true, refuse=false, loseStart=false;
+    bool solo=true, refuse=false, loseStart=false, loseAbandon=false;
     bool Active(std::string& l,std::string& r,std::string&) { l=room; r=run; return true; }
     bool Solo(const std::string& l,const std::string& c,std::string&) { return l==room && c=="mira" && solo; }
     bool GetSeat(const std::string&,std::string& out,std::string&) { out=seat; return true; }
-    bool Abandon(const std::string& l,std::string&) { ++abandons; if(refuse || l!=room) return false; room=run=seat=""; return true; }
+    bool Abandon(const std::string& l,std::string&) { ++abandons; if(refuse || l!=room) return false; room=run=seat=""; return !loseAbandon; }
     bool CreateLobby(const std::string& c,rpgwire::LobbyRoom& out,std::string&) { ++creates; if(!seat.empty()||c!="mira") return false; out.id=room="new-lobby"; return true; }
     bool SetReady(const std::string& l,bool ready,std::string&) { return l==room && ready; }
     bool StartEncounter(const std::string& l,const std::string& d,std::string& out,std::string&) { ++starts; if(l!=room||d!="castle") return false; seat=run="new-run"; if(loseStart) return false; out=run; return true; }
 };
+}
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAbandonOnly,"RpgWire.Lobby.AbandonOnlyReturnsToSetup",EAutomationTestFlags::EditorContext|EAutomationTestFlags::EngineFilter)
+bool FAbandonOnly::RunTest(const FString&)
+{
+    RestartServer server; std::string error;
+    auto end = [&] { return rpgwire::EndSoloRun(server,"first-lobby","old-run","mira",error); };
+    server.solo=false; TestFalse(TEXT("party is protected"), end()); server.solo=true;
+    server.seat="elsewhere"; TestFalse(TEXT("stale character is protected"),end());
+    server.seat=server.run="newer-run"; TestFalse(TEXT("changed encounter is protected"),end());
+    TestEqual(TEXT("no destructive calls on mismatch"),server.abandons,0);
+    server.seat=server.run="old-run";server.loseAbandon=true;
+    TestTrue(TEXT("clear seat and lobby confirm even a lost acknowledgement"),end());
+    TestTrue(TEXT("no replacement created or started"),server.abandons==1 && server.creates==0 && server.starts==0);
+    return !HasAnyErrors();
 }
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FRestartSequence,"RpgWire.Lobby.RestartReconcilesTheSeatBeforeRetry",EAutomationTestFlags::EditorContext|EAutomationTestFlags::EngineFilter)
 bool FRestartSequence::RunTest(const FString&)

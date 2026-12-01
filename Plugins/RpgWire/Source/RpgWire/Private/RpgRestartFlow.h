@@ -3,6 +3,23 @@
 
 namespace rpgwire
 {
+template<class Transport>
+bool EndSoloRun(Transport& host, const std::string& room, const std::string& run,
+                const std::string& character, std::string& error)
+{
+    std::string current, encounter, seat;
+    auto read = [&] { return host.Active(current,encounter,error) && host.GetSeat(character,seat,error); };
+    if (room.empty() || run.empty() || character.empty() || !read()) return false;
+    if (current != room || encounter != run || seat != run) { error = "The active seat changed; select your character again."; return false; }
+    if (!host.Solo(room,character,error)) return false;
+    std::string ack;
+    host.Abandon(room,ack); // A lost acknowledgement is not a reason to abandon twice.
+    if (!read()) return false;
+    if (current.empty() && encounter.empty() && seat.empty()) return true;
+    error = ack.empty() ? "Seat not clear; select your character to refresh." : ack;
+    return false;
+}
+
 // Runs off the game thread; on failure the caller retains the checkpoint. Each
 // retry reads both the lobby and the character seat before deciding what is safe.
 template<class Transport>

@@ -340,12 +340,16 @@ bool Lobby::Solo(const std::string& lobby, const std::string& character, std::st
         const auto& m = event.snapshot().members(0);
         if (m.is_host() && m.player_id() == options_.player_id && m.character_id() == character) return true;
     }
-    error = "Restart is only available to the solo host"; return false;
+    error = "Only the solo host can end this run"; return false;
 }
 bool Lobby::Abandon(const std::string& lobby, std::string& error)
 {
     lpb::AbandonEncounterRequest req; lpb::AbandonEncounterResponse res;
     req.set_lobby_id(lobby); return LOBBY_CALL(AbandonEncounter);
+}
+bool Lobby::AbandonSolo(const std::string& room,const std::string& run,const std::string& character,std::string& error)
+{
+    return EndSoloRun(*this,room,run,character,error);
 }
 bool Lobby::Restart(RestartTicket& ticket, std::string& next, std::string& error)
 {

@@ -329,13 +329,17 @@ void URpgLobby::PlayCharacter(FString Id)
 {
     if (State.Screen != ERpgLobbyScreen::Characters ||
         !State.Characters.ContainsByPredicate([&Id](const auto& Item) { return Item.Id == Id; })) return;
+    if (State.bBusy) return;
+    State.ResumeSession.Reset(); State.SoloRoom.Reset(); State.bConfirmAbandon = false;
     Run([Handle = Wire, Id = MoveTemp(Id)]() -> FApply {
-        std::string Session, Error;
+        std::string Session, Error, Room, RunId, Check;
         Handle->Client.GetSeat(Bytes(Id), Session, Error);
-        return [Id, Session = Text(Session), Error = Text(Error)](URpgLobby& Self) {
+        const bool Solo = !Session.empty() && Handle->Client.Active(Room,RunId,Check) && RunId == Session && Handle->Client.Solo(Room,Bytes(Id),Check);
+        return [Id, Session = Text(Session), SoloRoom = Solo ? Text(Room) : FString(), Error = Text(Error)](URpgLobby& Self) {
             if (!Error.IsEmpty()) { Self.State.Error = Error; return; }
             Self.State.SelectedCharacter = Id;
             Self.State.ResumeSession = Session;
+            Self.State.SoloRoom = SoloRoom;
             if (Session.IsEmpty())
             {
                 Self.State.Screen = ERpgLobbyScreen::Entry;
@@ -344,7 +348,31 @@ void URpgLobby::PlayCharacter(FString Id)
         };
     });
 }
-void URpgLobby::Resume() { HandOff(State.ResumeSession); }
+void URpgLobby::Resume() { if (!State.bBusy && !State.bConfirmAbandon) HandOff(State.ResumeSession); }
+void URpgLobby::AskAbandon()
+{
+    if (State.Screen != ERpgLobbyScreen::Characters || State.bBusy || State.SoloRoom.IsEmpty() || State.ResumeSession.IsEmpty()) return;
+    State.bConfirmAbandon = true; Publish();
+}
+void URpgLobby::CancelAbandon()
+{
+    if (State.bBusy) return;
+    State.bConfirmAbandon = false; Publish();
+}
+void URpgLobby::ConfirmAbandon()
+{
+    if (State.Screen != ERpgLobbyScreen::Characters || !State.bConfirmAbandon || State.SoloRoom.IsEmpty() || State.bBusy) return;
+    Run([Handle=Wire, Room=Bytes(State.SoloRoom), RunId=Bytes(State.ResumeSession), Id=Bytes(State.SelectedCharacter)]() -> FApply {
+        std::string Error;
+        const bool Ok = Handle->Client.AbandonSolo(Room,RunId,Id,Error);
+        return [Ok, Why=Text(Error)](URpgLobby& Self) {
+            Self.State.bConfirmAbandon = false; Self.State.SoloRoom.Reset(); Self.State.ResumeSession.Reset();
+            if (!Ok) { Self.State.Error = Why.IsEmpty() ? TEXT("Could not verify abandonment; select your character again.") : Why; return; }
+            Self.State.Screen = ERpgLobbyScreen::Entry;
+            UE_LOG(LogRpgPlay, Display, TEXT("LOBBY abandoned solo; screen entry"));
+        };
+    });
+}
 
 void URpgLobby::CreateLobby()
 {
