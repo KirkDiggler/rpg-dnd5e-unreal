@@ -9,6 +9,7 @@
 #include "Misc/Parse.h"
 #include "Misc/Paths.h"
 #include "RpgManifest.h"
+#include "RpgLobby.h"
 #include "RpgLook.h"
 #include "RpgBoard.h"
 #include "RpgCameraState.h"
@@ -161,6 +162,7 @@ struct URpgPlay::FState
     // These read models belong to the game thread after marshal.
     rpgwire::Afforded Afforded_;
     FRoster Roster;
+    rpgwire::RestartTicket Restart;
     std::vector<rpgwire::Member> Identities;
     TArray<FString> PendingJoins;
     TArray<FRpgWall> Walls;
@@ -328,7 +330,63 @@ void URpgPlay::Join(const FRpgTarget& Target)
                 });
             Play->bJoined = true;
             Play->TryReady();
+            Play->CheckRestart(Read(Atlas.dungeon_key));
         });
+    });
+}
+
+void URpgPlay::CheckRestart(const FString& Dungeon)
+{
+    if (Dungeon.IsEmpty() || !OnRestart) return;
+    const auto Options = State->Options;
+    const TWeakObjectPtr<URpgPlay> Weak(this);
+    Async(EAsyncExecution::ThreadPool, [Weak, Options, Key = Wire(Dungeon)] {
+        rpgwire::Lobby Client({Options.address,Options.player_id});
+        std::string Room, Run, Error;
+        if (!Client.Active(Room,Run,Error) || Room.empty() || Run != Options.session || !Client.Solo(Room,Options.member,Error)) return;
+        AsyncTask(ENamedThreads::GameThread,[Weak, Ticket=rpgwire::RestartTicket{Run,Options.member,Key,Room}] {
+            if (auto* P = Weak.Get(); P && !P->bLeaving) { P->State->Restart = Ticket; P->RestartPrompt.Offer(); P->PublishStatus(); }
+        });
+    });
+}
+void URpgPlay::AskRestart()
+{
+    if (!CanAct(TEXT("restart"))) return;
+    RestartPrompt.Ask(); PublishStatus();
+}
+void URpgPlay::CancelRestart() { RestartPrompt.Cancel(); PublishStatus(); }
+void URpgPlay::ConfirmRestart()
+{
+    if (bActing || bLeaving || !State || !OnRestart || !RestartPrompt.Begin()) return;
+    RestartError.Reset(); PublishStatus();
+    const auto Options = State->Options;
+    const TWeakObjectPtr<URpgPlay> Weak(this);
+    Async(EAsyncExecution::ThreadPool,[Weak, Options, Ticket=State->Restart]() mutable {
+        rpgwire::Lobby Client({Options.address,Options.player_id});
+        std::string Next, Error;
+        const bool Ok = Client.Restart(Ticket,Next,Error);
+        AsyncTask(ENamedThreads::GameThread,[Weak, Ticket=MoveTemp(Ticket), Ok, Next=Read(Next), Error=Read(Error), Options] {
+            auto* P = Weak.Get(); if (!P || P->bLeaving) return;
+            P->State->Restart = Ticket;
+            if (!Ok) {
+                P->RestartPrompt.Failed(Ticket.abandoned);
+                P->RestartError = (Ticket.abandoned ? TEXT("Prior run ended. ") : TEXT("Restart not completed. ")) + Error;
+                P->PublishStatus(); return;
+            }
+            UE_LOG(LogRpgPlay,Display,TEXT("RESTART from=%s to=%s"),*Read(Options.session),*Next);
+            if (P->OnRestart) P->OnRestart({Read(Options.address),Next,Read(Options.member),Read(Options.player_id),{}});
+        });
+    });
+}
+void URpgPlay::Retire()
+{
+    if (bLeaving || !State) return;
+    bLeaving = true; bReady = bJoining = false;
+    OnStatus = {}; OnPanel = {}; OnReady = {}; OnLeft = {};
+    const auto Active = State;
+    Async(EAsyncExecution::ThreadPool,[Active] {
+        if (Active->Story) Active->Story->Stop();
+        if (Active->Stream) Active->Stream->Stop();
     });
 }
 
@@ -569,7 +627,7 @@ void URpgPlay::RefreshView()
 
 bool URpgPlay::CanAct(const TCHAR* Input) const
 {
-    if (bReady && !bActing && !bLeaving) return true;
+    if (bReady && !bActing && !bLeaving && !RestartPrompt.BlocksPlay()) return true;
     UE_LOG(LogRpgPlay, Display, TEXT("DROP %s"), Input);
     return false;
 }
@@ -660,7 +718,11 @@ void URpgPlay::ChooseLine(const FRpgLineChoice& Choice)
     CancelSelection();
     Act(MoveTemp(Request));
 }
-void URpgPlay::CancelOrLeave() { if (ArmedVerb) CancelSelection(); else Leave(); }
+void URpgPlay::CancelOrLeave()
+{
+    if (RestartPrompt.BlocksPlay()) { CancelRestart(); return; }
+    if (ArmedVerb) CancelSelection(); else Leave();
+}
 
 void URpgPlay::PressVerb(int32 Verb)
 {
@@ -818,7 +880,7 @@ void URpgPlay::PublishStatus() const
 
 void URpgPlay::BeginDestroy()
 {
-    if (State && State->Story) State->Story->Stop();
+    if (!bLeaving && State && State->Story) State->Story->Stop();
     if (!bLeaving && State && State->Stream)
     {
         Async(EAsyncExecution::ThreadPool, [Stream = State->Stream] { Stream->Stop(); });
@@ -914,6 +976,7 @@ FRpgPanelModel URpgPlay::BuildPanel() const
     if (!State) return {};
     auto Model = MakePanel(State->Afforded_, TurnMember, Read(State->Options.member), State->Standing, Record, WaitReason);
     Model.History = History;
+    Model.Restart = RestartPrompt.Stage; Model.RestartError = RestartError;
     if (ArmedVerb == kSpeak && !SpeechTarget.IsEmpty())
         for (const auto& Row : State->Afforded_.declarations)
             if (Row.verb == kSpeak)

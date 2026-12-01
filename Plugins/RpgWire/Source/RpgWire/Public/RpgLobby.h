@@ -17,6 +17,14 @@ struct LobbyRoom
     enum class Status { Waiting, Started } status = Status::Waiting;
 };
 struct Dungeon { std::string key, name; };
+// A checkpoint for one confirmed restart. IDs are distinct: abandon takes a lobby,
+// whereas GetSeat returns a run. The replacement lobby is never an abandon target.
+struct RestartTicket
+{
+    std::string original, character, dungeon, original_lobby;
+    bool abandon_sent = false, abandoned = false, create_sent = false;
+    std::string replacement_lobby, recovery_candidate;
+};
 struct DraftValidation
 {
     bool complete = false, valid = false;
@@ -76,6 +84,10 @@ public:
     bool LeaveLobby(const std::string& id, std::string& error);
     bool StartEncounter(const std::string& id, const std::string& dungeon, std::string& encounter, std::string& error);
     bool ListDungeons(std::vector<Dungeon>& out, std::string& error);
+    bool Active(std::string& lobby, std::string& encounter, std::string& error);
+    bool Solo(const std::string& lobby, const std::string& character, std::string& error);
+    bool Abandon(const std::string& lobby, std::string& error);
+    bool Restart(RestartTicket& ticket, std::string& next, std::string& error);
     bool StreamLobby(LobbyRoom room, LobbySubscription& subscription,
                      const std::function<void(const LobbyRoom&, const std::string&)>& on_room, std::string& error);
     // Success with an empty session is the normal not-seated case.

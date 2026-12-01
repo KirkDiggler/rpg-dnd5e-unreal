@@ -2,6 +2,7 @@
 
 #include "CoreMinimal.h"
 #include "UObject/Object.h"
+#include "RpgRestartPrompt.h"
 #include "RpgPlay.generated.h"
 
 RPGBOARD_API DECLARE_LOG_CATEGORY_EXTERN(LogRpgPlay, Log, All);
@@ -53,6 +54,8 @@ struct FRpgPanelModel
     TArray<FString> Record;
     TSharedPtr<const TArray<FRpgStoryEntry>> History;
     TArray<FRpgLineChoice> Choices;
+    ERpgRestart Restart = ERpgRestart::Hidden;
+    FString RestartError;
 };
 
 struct RPGBOARD_API FRpgTarget
@@ -92,6 +95,11 @@ public:
     void CancelOrLeave();
     void PressVerb(int32 Verb);
     void ChooseLine(const FRpgLineChoice& Choice);
+    TFunction<void(const FRpgTarget&)> OnRestart;
+    void AskRestart();
+    void CancelRestart();
+    void ConfirmRestart();
+    void Retire(); // disconnect the presentation without sending Exit
     void Leave();
     bool WhoseTurn(FString& Out) const;
     void ReportStatus() const;
@@ -109,7 +117,9 @@ private:
     FString LastWords;
     TArray<FString> Record;
     TSharedPtr<TArray<FRpgStoryEntry>> History = MakeShared<TArray<FRpgStoryEntry>>();
-    FString SpeechTarget, WaitReason;
+    FString SpeechTarget, WaitReason, RestartError;
+    FRpgRestartPrompt RestartPrompt;
+    void CheckRestart(const FString& Dungeon);
     void AddRecord(const FString& Line);
     FRpgPanelModel BuildPanel() const;
 #if WITH_DEV_AUTOMATION_TESTS

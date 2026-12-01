@@ -55,6 +55,13 @@ Select a cue to open **What happened** at that entry. Read the exchange in
 order; expand **Breakdown** on the check itself. Earlier rows stay in history
 when their cues expire. Esc closes the reader without leaving the seat.
 
+**Restart run…** is available on a verified solo host seat for an authored dungeon,
+including a seat opened directly. **Keep playing** or Esc cancels. **Abandon and
+restart** ends that run for real, then opens the same dungeon with the same
+character in this process. History and map knowledge come from the new run. If
+replacement fails after abandonment, **Continue restart** retries the unfinished
+step. This is not rejoin, and is not offered for a multiplayer party.
+
 `scripts/mount-content.sh` links the private `Content/Synty` widget pack if
 installed. Without it the same cue is a text button. In development builds
 only, `rpg.hud.record 1` offers a separate Debug view for raw record beats

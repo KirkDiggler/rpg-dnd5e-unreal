@@ -7,7 +7,7 @@
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 UE_ROOT="${UE_ROOT:-$HOME/UnrealEngine/UE_5.9}"
-FILTER="RpgClient.+RpgBoard.+RpgWire.Read."
+FILTER="RpgClient.+RpgBoard.+RpgWire.Read.+RpgWire.Lobby."
 if [ -n "${RPGWIRE_TEST_ADDR:-}" ] && [ -n "${RPGWIRE_TEST_INFO:-}" ]; then
   FILTER="Rpg"
 else

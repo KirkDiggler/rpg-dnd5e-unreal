@@ -40,7 +40,10 @@ private:
     TSharedPtr<SOverlay> Root;
     TSharedPtr<SWidget> LobbyScreen;
     FString LobbyRectName, JoinCodeInput;
-    TSharedPtr<SVerticalBox> Rows;
+    TSharedPtr<SVerticalBox> Rows, RestartBox;
+    ERpgRestart RestartStage = ERpgRestart::Hidden;
+    FString RestartMessage;
+    void ShowRestart(const FRpgPanelModel& Model);
     TSharedPtr<SRpgHistoryView> HistoryView;
     TArray<FRpgVerbButton> CachedVerbs;
     TArray<FRpgLineChoice> CachedChoices;
