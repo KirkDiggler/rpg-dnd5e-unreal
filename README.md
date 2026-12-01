@@ -240,6 +240,7 @@ scripts/test.sh          run the tests: beat-reading and board always; the verbs
                          against the engine's test server when RPGWIRE_TEST_ADDR
                          and RPGWIRE_TEST_INFO are set
 scripts/perfile-check.py compile every hand-written .cpp on its own
+scripts/editor.sh [player] open Unreal Editor; Play enters this player's lobby
 scripts/play.sh <scenario> run lobby, tomb, range, walk or castle using UE_SPIKE_INFO
 ```
 
@@ -288,7 +289,9 @@ RPG_LOBBY_PLAYER=player-alice scripts/play.sh lobby --play
 RPG_LOBBY_PLAYER=player-bob   scripts/play.sh lobby --play
 ```
 
-`UE_SPIKE_INFO` supplies the fixture address to the script. `RPG_LOBBY_PLAYER`
+For **Play In Editor**, run `./scripts/editor.sh` (seeded fighter), `./scripts/editor.sh bard`, or `./scripts/editor.sh <player-id>`. With no argument, an exported `RPG_LOBBY_PLAYER` takes precedence over the default fighter. The editor launcher finds the running `local/ue-play` API unless `RPG_LOBBY_ADDR` is set. It does not join or restart a run for you.
+
+For `play.sh`, `UE_SPIKE_INFO` supplies the fixture address to the script. `RPG_LOBBY_PLAYER`
 selects the Dev identity; the default is `player-alice`. The four older
 scenarios still take `-RpgAddr`, `-RpgSession`, `-RpgMember`, and `-RpgPlayer`
 as the developer path; those switches bypass the lobby.
