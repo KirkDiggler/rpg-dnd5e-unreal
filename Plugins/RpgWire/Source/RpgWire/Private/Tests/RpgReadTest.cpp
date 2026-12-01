@@ -160,7 +160,7 @@ template<class D> static bool KeepsOfferedLine(const D& wire)
     {
         const auto row = ReadDeclaration(wire);
         return row.lines.size() == 1 && row.lines[0].member == "p" && row.lines[0].id == "tonight" &&
-            row.lines[0].revision == 23 && row.lines[0].text == "What news?" && !row.lines[0].enabled;
+            row.lines[0].revision == 23 && row.lines[0].text == "What news?" && row.lines[0].pending && !row.lines[0].enabled;
     }
     return false;
 }
