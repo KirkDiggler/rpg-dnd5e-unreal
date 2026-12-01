@@ -21,6 +21,14 @@ Member::Kind ReadKind(v1::MemberKind kind)
     }
 }
 }
+Declaration ReadDeclaration(const v1::Declaration& wire)
+{
+    Declaration row{wire.id(), int(wire.verb()), int(wire.slot()), wire.available(), wire.why().text(), v1::Verb_Name(wire.verb())};
+    for (const auto& option : wire.speak_options())
+        if (option.has_member_id() && !option.member_id().empty() && !option.option_id().empty())
+            row.lines.push_back({option.member_id(), option.option_id(), option.line(), option.revision(), option.available() && !option.pending()});
+    return row;
+}
 void ReadMember(const v1::PublicMemberInfo& wire, Member& out)
 {
     out.id = wire.id();
@@ -45,6 +53,16 @@ void ReadSighting(const v1::Sighting& wire, Sighting& out)
 namespace v2 = dnd5e::api::session::v1alpha2;
 namespace
 {
+StoryCheck ReadCheck(const v2::Roll& roll, const std::string& label)
+{
+    StoryCheck check;
+    check.label = label; check.expression = roll.expression(); check.total = roll.total(); check.of = roll.of();
+    if (roll.has_against()) check.against = roll.against();
+    if (roll.has_beaten()) check.beaten = roll.beaten();
+    check.faces.assign(roll.dice().begin(), roll.dice().end());
+    for (const auto& mod : roll.modifiers()) check.modifiers.emplace_back(mod.source(), mod.value());
+    return check;
+}
 std::string RollLine(const v2::Roll& roll, const std::string& label, const char* against, const char* verdict = "")
 {
     if (roll.of() > 0) return "d" + std::to_string(roll.of()) + ": " + std::to_string(roll.total());
@@ -108,6 +126,7 @@ void ReadAct(const v2::Act& wire, Act& out, const std::vector<Member>& roster)
                 case v2::LOUDNESS_SCREAM: out.speech_verb = "screams"; if (!speech.has_words() && out.subject.empty()) out.text = "You hear a scream"; break;
                 default: out.speech_verb = "says"; if (!speech.has_words() && out.subject.empty()) out.text = "You hear a voice"; break;
             }
+            if (speech.has_roll() && !out.subject.empty()) out.check = ReadCheck(speech.roll(), speech.skill());
             if (speech.has_roll()) out.roll_line = out.subject.empty() ? "someone rolled " + std::to_string(speech.roll().total()) : RollLine(speech.roll(), speech.skill(), "DC");
             break;
         }
@@ -132,7 +151,11 @@ void ReadAct(const v2::Act& wire, Act& out, const std::vector<Member>& roster)
                     out.display = Act::Kind::Narration;
                     out.words = answer.narration();
                 }
-                if (answer.has_roll()) out.roll_line = RollLine(answer.roll(), "", "DC");
+                if (answer.has_roll())
+                {
+                    out.check = ReadCheck(answer.roll(), "");
+                    out.roll_line = RollLine(answer.roll(), "", "DC");
+                }
             }
             break;
         }

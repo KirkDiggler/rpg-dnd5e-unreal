@@ -80,6 +80,55 @@ namespace story = dnd5e::api::session::v1alpha2;
     IMPLEMENT_SIMPLE_AUTOMATION_TEST(Class, "RpgWire.Read." Name, \
         EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
 
+template<class T>
+static bool HasSpeechCheck(const T& act)
+{
+    if constexpr (requires { act.check; })
+        return act.check && act.check->label == "persuasion" && act.check->total == 6 &&
+            act.check->against == 5 && act.check->beaten == true && act.check->expression == "1d20+2" &&
+            act.check->faces == std::vector<int>{4} && act.check->modifiers.size() == 1 &&
+            act.check->modifiers[0].first == "Charisma" && act.check->modifiers[0].second == 2;
+    return false;
+}
+RPG_ACT_READ_TEST(FSpeechCheck, "SpeechCheckPreservesPresenceAndBreakdown")
+bool FSpeechCheck::RunTest(const FString& Parameters)
+{
+    story::Act wire;
+    auto* speech = wire.mutable_speech();
+    speech->mutable_speaker()->set_id("alice"); speech->set_skill("persuasion");
+    auto* roll = speech->mutable_roll(); roll->set_total(6); roll->set_against(5); roll->set_beaten(true);
+    roll->set_expression("1d20+2"); roll->add_dice(4); auto* mod = roll->add_modifiers();
+    mod->set_source("Charisma"); mod->set_value(2);
+    rpgwire::Act out; rpgwire::ReadAct(wire, out);
+    TestTrue(TEXT("disclosed check can be rendered without parsing the headline"), HasSpeechCheck(out));
+    speech->clear_speaker(); rpgwire::ReadAct(wire, out);
+    TestTrue(TEXT("an unidentified voice does not acquire a name or roll breakdown"),
+        out.subject_name.empty() && !out.check && out.roll_line == "someone rolled 6");
+    speech->clear_roll(); rpgwire::ReadAct(wire, out);
+    TestTrue(TEXT("no previous check survives an absent roll"), !out.check && out.roll_line.empty());
+    return !HasAnyErrors();
+}
+template<class D> static bool KeepsOfferedLine(const D& wire)
+{
+    using namespace rpgwire;
+    if constexpr (requires { ReadDeclaration(wire); })
+    {
+        const auto row = ReadDeclaration(wire);
+        return row.lines.size() == 1 && row.lines[0].member == "p" && row.lines[0].id == "tonight" &&
+            row.lines[0].revision == 23 && row.lines[0].text == "What news?" && !row.lines[0].enabled;
+    }
+    return false;
+}
+RPG_ACT_READ_TEST(FOfferedLine, "OfferedLineKeepsItsTargetAndRevision")
+bool FOfferedLine::RunTest(const FString& Parameters)
+{
+    dnd5e::api::session::v1alpha1::Declaration row;
+    auto* line = row.add_speak_options(); line->set_member_id("p"); line->set_option_id("tonight");
+    line->set_line("What news?"); line->set_revision(23); line->set_available(true); line->set_pending(true);
+    row.add_speak_options()->set_prop_id("altar");
+    return TestTrue(TEXT("member menu keeps the exact tuple but never enables a pending option"), KeepsOfferedLine(row));
+}
+
 RPG_ACT_READ_TEST(FReadActWords, "ReadActCarriesTheVerbAndTheWords")
 bool FReadActWords::RunTest(const FString& Parameters)
 {

@@ -17,6 +17,13 @@ if [ -L "$LEGACY" ]; then
   unlink "$LEGACY"
 fi
 
+if [ -d "$STORE/Content/Synty" ]; then
+  HUD="$ROOT/Content/Synty"
+  if [ -e "$HUD" ] && [ ! -L "$HUD" ]; then echo "mount-content: refusing to replace $HUD" >&2; exit 1; fi
+  mkdir -p "$ROOT/Content"
+  ln -sfnT "$(realpath "$STORE/Content/Synty")" "$HUD"
+fi
+
 if [ ! -d "$SRC" ]; then
   echo "mount-content: no Kingdom content at $SRC; building without one"
   exit 0

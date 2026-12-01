@@ -60,6 +60,7 @@ def read_shot(frame, filename):
                 bar = tuple(map(int, match[1].split()))
             elif match := re.search(r'\bPANEL events ((?:-?\d+ ?){4}) lines=(\d+)$', line.rstrip()):
                 events = tuple(map(int, match[1].split())), int(match[2])
+                shown.clear()  # this rectangle is followed by its newest-first cue identities
             elif match := re.search(r'\bPANEL (.+) (-?\d+) (-?\d+) (-?\d+) (-?\d+) enabled=([01])', line):
                 name, *coords, enabled = match.groups()
                 buttons[name] = tuple(map(int, coords)), enabled == '1'
@@ -108,7 +109,7 @@ def special(image, subjects, buttons, level, settled, bar, events, described, sh
                 and sum(near(pixel, (0x25, 0x74, 0xAD)) for pixel in pixels(image, rect)) >= 20)
     if mode == 'events' and events and bar:
         rect, lines = events
-        if not (2 <= lines <= 8 and in_frame(image, rect) and rect[3] <= bar[1]):
+        if not (0 <= lines <= 3 and lines == len(shown) and in_frame(image, rect) and rect[3] <= bar[1]):
             return False
         # The log binds text to the widget; bright pixels in its rect prove
         # the UI was actually rendered into this frame, not just reported.
@@ -116,9 +117,9 @@ def special(image, subjects, buttons, level, settled, bar, events, described, sh
         if name == 'opening':
             return has_text
         if name == 'walk':
-            return has_text and bool(shown) and shown[-1] == 'alice walks'
+            return has_text and bool(shown) and shown[0] == 'alice walks'
         if name == 'after-wait':
-            return has_text and waited and lines == 8 and len(shown) == 8 and shown == described
+            return has_text and waited and 'alice waits' in shown
     return False
 
 

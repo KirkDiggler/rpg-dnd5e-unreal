@@ -80,7 +80,11 @@ void ARpgPlayerController::ClickRay(const FVector& Origin, const FVector& Direct
     else if (Board->FloorUnder(Origin, Direction, Cell)) Play->ClickCell(Cell);
 }
 
-void ARpgPlayerController::OnLeave() { if (IsValid(Play)) Play->CancelOrLeave(); }
+void ARpgPlayerController::OnLeave()
+{
+    if (auto* Hud = Cast<ARpgHud>(GetHUD()); Hud && Hud->CloseHistory()) return;
+    if (IsValid(Play)) Play->CancelOrLeave();
+}
 void ARpgPlayerController::OnFollow() { if (IsValid(Play)) Play->ToggleFollow(); }
 void ARpgPlayerController::BeginPan() { bPanHeld = true; if (IsValid(Play)) Play->CancelSelection(); }
 void ARpgPlayerController::EndPan() { bPanHeld = false; }

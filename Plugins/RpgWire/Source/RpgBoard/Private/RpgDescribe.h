@@ -6,4 +6,5 @@ namespace rpgwire { struct Act; }
 struct FRpgPanelModel;
 
 FString DescribeAct(const rpgwire::Act& Act, const FRpgPanelModel& Panel);
-void AppendEvent(TArray<FString>& Events, FString Line);
+struct FRpgStoryEntry;
+void AppendEvent(TArray<FRpgStoryEntry>& Entries, const rpgwire::Act& Event, const FString& Viewer);

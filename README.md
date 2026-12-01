@@ -48,10 +48,17 @@ verbs in the centre, and the commit button on the right. **Attack** arms a
 figure selection; Esc or right click cancels it. The commit slot is **Wait**
 in free roam and **End Turn** in a fight. Neither is bound to a key.
 
-Above the bar, **History** shows the latest eight described acts from the
-seated player's story stream, newest last. In development builds,
-`rpg.hud.record 1` adds **History | Debug** tabs; choose **Debug** for raw
-record beats and refusals. The switch is off by default.
+In the castle, choose **Say**, click the Commoner, then choose a line the
+seat was offered. **Just happened ›** shows up to three recent outcomes;
+background patrol moves and unrelated table picks do not displace a reply.
+Select a cue to open **What happened** at that entry. Read the exchange in
+order; expand **Breakdown** on the check itself. Earlier rows stay in history
+when their cues expire. Esc closes the reader without leaving the seat.
+
+`scripts/mount-content.sh` links the private `Content/Synty` widget pack if
+installed. Without it the same cue is a text button. In development builds
+only, `rpg.hud.record 1` offers a separate Debug view for raw record beats
+and refusals. The player reader never draws from Debug.
 
 ## How the project is put together
 

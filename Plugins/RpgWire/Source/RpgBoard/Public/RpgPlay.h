@@ -15,6 +15,32 @@ struct FRpgVerbButton
     bool bEnabled = false;
     FString Reason;
     bool bCommit = false;
+    bool operator==(const FRpgVerbButton&) const = default;
+};
+
+struct FRpgStoryCheck
+{
+    FString Label, Expression;
+    int32 Total = 0, DieSize = 0;
+    TOptional<int32> Against;
+    TOptional<bool> Beaten;
+    TArray<int32> Faces;
+    TArray<TPair<FString, int32>> Modifiers;
+};
+
+struct FRpgStoryEntry
+{
+    FString Group, Who, Kind, Sentence, Words, OtherRoll;
+    TOptional<FRpgStoryCheck> Check;
+    bool bCue = false;
+};
+
+struct FRpgLineChoice
+{
+    FString Member, Id, Label;
+    uint64 Revision = 0;
+    bool bEnabled = false;
+    bool operator==(const FRpgLineChoice&) const = default;
 };
 
 struct FRpgPanelModel
@@ -25,7 +51,8 @@ struct FRpgPanelModel
     TArray<FRpgVerbButton> Verbs;
     TMap<FString, int32> Standing;
     TArray<FString> Record;
-    TArray<FString> Events;
+    TSharedPtr<const TArray<FRpgStoryEntry>> History;
+    TArray<FRpgLineChoice> Choices;
 };
 
 struct RPGBOARD_API FRpgTarget
@@ -64,6 +91,7 @@ public:
     void CancelSelection();
     void CancelOrLeave();
     void PressVerb(int32 Verb);
+    void ChooseLine(const FRpgLineChoice& Choice);
     void Leave();
     bool WhoseTurn(FString& Out) const;
     void ReportStatus() const;
@@ -80,8 +108,8 @@ private:
     FString TurnMember;
     FString LastWords;
     TArray<FString> Record;
-    TArray<FString> Events;
-    FString WaitReason;
+    TSharedPtr<TArray<FRpgStoryEntry>> History = MakeShared<TArray<FRpgStoryEntry>>();
+    FString SpeechTarget, WaitReason;
     void AddRecord(const FString& Line);
     FRpgPanelModel BuildPanel() const;
 #if WITH_DEV_AUTOMATION_TESTS

@@ -216,14 +216,7 @@ bool Session::Afford(const std::string& session, const std::string& member, Affo
     out->declarations.clear();
     for (const v1::Declaration& declaration : response.declarations())
     {
-        Declaration entry;
-        entry.verb = static_cast<int>(declaration.verb());
-        entry.verb_name = v1::Verb_Name(declaration.verb());
-        entry.slot = static_cast<int>(declaration.slot());
-        entry.available = declaration.available();
-        entry.id = declaration.id();
-        entry.why = declaration.has_why() ? declaration.why().text() : std::string();
-        out->declarations.push_back(entry);
+        out->declarations.push_back(ReadDeclaration(declaration));
     }
     return true;
 }
@@ -286,6 +279,18 @@ bool Session::Attack(const std::string& session, const std::string& attacker, co
     out->critical = response.critical();
     out->damage = response.damage();
     return true;
+}
+
+bool Session::Speak(const std::string& session, const std::string& member, const SpeechLine& line, std::string* error)
+{
+    auto stub = v1::SessionService::NewStub(channel_);
+    v1::SpeakRequest request;
+    request.set_session(session); request.set_member(member); request.set_member_id(line.member);
+    request.set_option_id(line.id); request.set_revision(line.revision);
+    v1::SpeakResponse response;
+    auto context = Context();
+    const auto status = stub->Speak(context.get(), request, &response);
+    return status.ok() || Refused(status, "Speak", error);
 }
 
 bool Session::Wait(const std::string& session, const std::string& member, std::string* error)

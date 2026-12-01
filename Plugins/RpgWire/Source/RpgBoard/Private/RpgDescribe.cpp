@@ -63,11 +63,48 @@ FString DescribeAct(const rpgwire::Act& Event, const FRpgPanelModel&)
     return Line;
 }
 
-void AppendEvent(TArray<FString>& Events, FString Line)
+void AppendEvent(TArray<FRpgStoryEntry>& Entries, const rpgwire::Act& Event, const FString& Viewer)
 {
-    if (Line.IsEmpty()) return;
-    if (Events.Num() >= 8) Events.RemoveAt(0, Events.Num() - 7);
-    Events.Add(MoveTemp(Line));
+    rpgwire::Act Described = Event;
+    Described.roll_line.clear();
+    if (Event.display == rpgwire::Act::Kind::Speech && !Viewer.IsEmpty())
+    {
+        if (EventString(Event.subject) == Viewer)
+        {
+            Described.subject_name = "You";
+            Described.speech_verb = Event.speech_verb.empty() ? "say" : Event.speech_verb;
+            if (Described.speech_verb.ends_with('s')) Described.speech_verb.pop_back();
+        }
+        if (EventString(Event.target) == Viewer) Described.target_name = "you";
+    }
+    FString Sentence = DescribeAct(Described, {});
+    if (Sentence.IsEmpty()) return;
+    auto& Row = Entries.AddDefaulted_GetRef();
+    Row.Group = EventString(Event.act);
+    Row.Who = EventName(Described.subject_name, Event.subject);
+    if (Row.Who.IsEmpty()) Row.Who = TEXT("Someone");
+    using K = rpgwire::Act::Kind;
+    Row.Kind = Event.display == K::Speech ? TEXT("Speech") : Event.display == K::Answer ? TEXT("Answer") : EventString(Event.verb);
+    if (Row.Kind.IsEmpty()) Row.Kind = Event.display == K::Join ? TEXT("Join") : TEXT("Event");
+    Row.Sentence = MoveTemp(Sentence);
+    Row.Words = EventString(Event.words);
+    // A world round can deliver dozens of patrol moves and table picks after one reply.
+    // They stay in the reader. Only foreground outcomes compete for its three shortcuts.
+    Row.bCue = Event.display == K::Speech || ((Event.display == K::Answer || Event.display == K::Narration) && Event.verb == "speak") ||
+        Event.display == K::Attack || Event.display == K::Door || Event.display == K::Hold ||
+        (!Viewer.IsEmpty() && EventString(Event.subject) == Viewer && Event.display != K::Join);
+    if (!Event.check) Row.OtherRoll = EventString(Event.roll_line);
+    if (Event.check)
+    {
+        const auto& Roll = *Event.check;
+        auto& Check = Row.Check.Emplace();
+        Check.Label = EventString(Roll.label); Check.Expression = EventString(Roll.expression);
+        Check.Total = Roll.total; Check.DieSize = Roll.of;
+        if (Roll.against) Check.Against = *Roll.against;
+        if (Roll.beaten) Check.Beaten = *Roll.beaten;
+        for (int Face : Roll.faces) Check.Faces.Add(Face);
+        for (const auto& [Source, Value] : Roll.modifiers) Check.Modifiers.Emplace(EventString(Source), Value);
+    }
 }
 
 #if WITH_DEV_AUTOMATION_TESTS
@@ -124,22 +161,22 @@ bool FUnknownActWordsTest::RunTest(const FString& Parameters)
 RPG_EVENT_TEST(FEventsNewestLastTest, "NewestLast")
 bool FEventsNewestLastTest::RunTest(const FString& Parameters)
 {
-    TArray<FString> Lines;
-    AppendEvent(Lines, TEXT("first"));
-    AppendEvent(Lines, TEXT("second"));
-    AppendEvent(Lines, TEXT("third"));
-    return TestTrue(TEXT("delivery order is display order"), Lines == TArray<FString>{TEXT("first"), TEXT("second"), TEXT("third")});
+    TArray<FRpgStoryEntry> Entries;
+    rpgwire::Act Event; Event.id = "same-delivery-id"; Event.act = "one-exchange"; Event.subject_name = "Commoner";
+    for (const char* Line : {"first", "second", "third"}) { Event.text = Line; AppendEvent(Entries, Event, {}); }
+    return TestTrue(TEXT("all segments of the delivery survive in order"), Entries.Num() == 3 && Entries[0].Sentence == TEXT("first") && Entries[2].Sentence == TEXT("third") && Entries[1].Who == TEXT("Commoner") && Entries[1].Group == TEXT("one-exchange"));
 }
 #endif
 
 #if WITH_DEV_AUTOMATION_TESTS
-IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPanelEventCapTest, "RpgClient.RpgBoard.Panel.EventsListIsCappedAtEightNewestLast",
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPanelEventCapTest, "RpgClient.RpgBoard.Panel.PreviewExpiryDoesNotEraseHistory",
     EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
 bool FPanelEventCapTest::RunTest(const FString& Parameters)
 {
-    TArray<FString> Lines;
-    for (int32 Index = 0; Index < 11; ++Index) AppendEvent(Lines, FString::FromInt(Index));
-    return TestTrue(TEXT("only the newest eight, in arrival order"), Lines.Num() == 8 && Lines[0] == TEXT("3") && Lines.Last() == TEXT("10"));
+    TArray<FRpgStoryEntry> Entries;
+    rpgwire::Act Event;
+    for (int Index = 0; Index < 11; ++Index) { Event.text = std::to_string(Index); AppendEvent(Entries, Event, {}); }
+    return TestTrue(TEXT("an exchange remains readable after newer cues replace it"), Entries.Num() == 11 && Entries[0].Sentence == TEXT("0") && Entries.Last().Sentence == TEXT("10"));
 }
 #endif
 

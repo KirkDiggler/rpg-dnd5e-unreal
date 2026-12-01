@@ -1,10 +1,12 @@
 #pragma once
 
 #include "GameFramework/HUD.h"
+#include "RpgPlay.h"
 #include "RpgHud.generated.h"
 
 class SWidget;
 class SVerticalBox;
+class SRpgHistoryView;
 class SButton;
 class SHorizontalBox;
 class SScrollBox;
@@ -26,6 +28,7 @@ public:
     void ClearLobby();
     void SetPanel(const FRpgPanelModel& Model);
     void LogPanelRects() const;
+    bool CloseHistory();
     // ScreenPos is in Slate desktop coordinates, like widget geometry.
     bool PointerIsOverPanel(const FVector2D& ScreenPos) const;
     void DrawHUD() override;
@@ -38,14 +41,15 @@ private:
     TSharedPtr<SWidget> LobbyScreen;
     FString LobbyRectName, JoinCodeInput;
     TSharedPtr<SVerticalBox> Rows;
-    TSharedPtr<SVerticalBox> EventFrame;
-    TSharedPtr<SScrollBox> EventList;
+    TSharedPtr<SRpgHistoryView> HistoryView;
+    TArray<FRpgVerbButton> CachedVerbs;
+    TArray<FRpgLineChoice> CachedChoices;
+    FString CachedStatus, CachedStanding;
     TSharedPtr<SHorizontalBox> Bar;
-    TSharedPtr<SButton> DebugTab;
-    bool bDebugSelected = false;
+
     int32 VisibleEvents = 0;
     void RebuildWidgets(const FRpgPanelModel& Model);
-    void SelectDebug(bool bDebug);
+
 #if WITH_DEV_AUTOMATION_TESTS
     friend class FBarBottomTest;
     friend class FPanelDebugTabTest;
