@@ -25,6 +25,7 @@ void ARpgPlayerController::SetupInputComponent()
     InputComponent->BindKey(EKeys::RightMouseButton, IE_Released, this, &ARpgPlayerController::EndPan);
     InputComponent->BindKey(EKeys::MiddleMouseButton, IE_Pressed, this, &ARpgPlayerController::BeginOrbit);
     InputComponent->BindKey(EKeys::MiddleMouseButton, IE_Released, this, &ARpgPlayerController::EndOrbit);
+    InputComponent->BindKey(EKeys::I, IE_Pressed, this, &ARpgPlayerController::OnInspect);
     InputComponent->BindKey(EKeys::F, IE_Pressed, this, &ARpgPlayerController::OnFollow);
     InputComponent->BindAxisKey(EKeys::MouseWheelAxis, this, &ARpgPlayerController::OnWheel);
     InputComponent->BindKey(EKeys::Escape, IE_Pressed, this, &ARpgPlayerController::OnLeave);
@@ -54,8 +55,12 @@ void ARpgPlayerController::Adopt(ARpgBoard* InBoard, URpgPlay* InPlay)
     SetInputMode(Mode);
 }
 
+void ARpgPlayerController::OnInspect() { if (IsValid(Play)) Play->PinInspection(); }
+
 void ARpgPlayerController::OnClick()
 {
+    if (const auto* Hud = Cast<ARpgHud>(GetHUD()); Hud && FSlateApplication::IsInitialized() &&
+        Hud->PointerIsOverPanel(FSlateApplication::Get().GetCursorPos())) return;
     FVector Origin, Direction;
     if (DeprojectMousePositionToWorld(Origin, Direction)) ClickRay(Origin, Direction);
 }

@@ -3,6 +3,7 @@
 #include "CoreMinimal.h"
 #include "UObject/Object.h"
 #include "RpgRestartPrompt.h"
+#include "RpgInspection.h"
 #include "RpgPlay.generated.h"
 
 RPGBOARD_API DECLARE_LOG_CATEGORY_EXTERN(LogRpgPlay, Log, All);
@@ -86,7 +87,11 @@ struct FRpgPanelModel
     TSharedPtr<const TArray<FRpgStoryEntry>> History;
     TArray<FRpgLineChoice> Choices;
     TArray<FRpgTargetRow> TargetRows;
-    FString SelectedSpeaker, Preview, TargetSelector;
+    FString SelectedSpeaker, TargetSelector;
+    TOptional<FRpgInspection> FocusedInfo, PinnedInfo;
+    bool bHasPin = false;
+    FString CompactText() const { return FocusedInfo ? FocusedInfo->Format(false) : FString(); }
+    FString DetailsText() const { return PinnedInfo ? PinnedInfo->Format(true) : bHasPin ? FString(TEXT("This offer is no longer current.")) : FString(); }
     ERpgRestart Restart = ERpgRestart::Hidden;
     FString RestartError;
     FRpgRollCard Roll;
@@ -134,6 +139,9 @@ public:
     void ChooseLine(const FRpgLineChoice& Choice);
     void SelectTarget(const FString& Member, const FString& ExpectedSelector = {});
     void FocusTarget(const FString& Member);
+    void PinInspection();
+    void PinTarget(const FString& Selector, const FString& Member);
+    void CloseInspection();
     TFunction<void(const FRpgTarget&)> OnRestart;
     void AskRestart();
     void CancelRestart();
@@ -182,6 +190,7 @@ private:
     friend class FTwoSayTargetsTest;
     friend class FTargetRingsTest;
     friend class FRpgPanelAttackTest;
+    friend class FPinnedInspectionTest;
     friend class FRpgPanelStandingTest;
     TFunction<void(const FAct&)> TestAct;
 #endif

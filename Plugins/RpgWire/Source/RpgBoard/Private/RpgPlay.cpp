@@ -175,6 +175,7 @@ struct URpgPlay::FState
     TSharedPtr<rpgwire::RecordStream, ESPMode::ThreadSafe> Stream;
     TSharedPtr<rpgwire::StoryReader, ESPMode::ThreadSafe> Story;
     // These read models belong to the game thread after marshal.
+    TOptional<FRpgInspectionSubject> Pinned;
     FRpgRollReveal Roll;
     FRpgPlaybackTrace Trace;
     TArray<FRpgStoryEntry> HeldHistory;
@@ -426,6 +427,7 @@ void URpgPlay::ConfirmRestart()
 void URpgPlay::Retire()
 {
     if (bLeaving || !State) return;
+    State->Pinned.Reset();
     if (IsValid(Board)) Board->SetTargetRings({}, {});
     bLeaving = true; bReady = bJoining = false;
     OnStatus = {}; OnPanel = {}; OnReady = {}; OnLeft = {};
@@ -877,6 +879,24 @@ void URpgPlay::FocusTarget(const FString& Member)
     if (OnPanel) OnPanel(Model); // content changes, not the row under the pointer
 }
 
+void URpgPlay::PinInspection()
+{
+    PinTarget(AttackSelector,FocusMember);
+}
+void URpgPlay::PinTarget(const FString& Selector, const FString& Member)
+{
+    if (!State || ArmedVerb != kAttack || Selector.IsEmpty() || AttackSelector != Selector) return;
+    if (!BuildPanel().TargetRows.ContainsByPredicate([&](const auto& row){ return row.Member == Member; })) return;
+    State->Pinned = FRpgInspectionSubject{Selector,Member};
+    if (OnPanel) OnPanel(BuildPanel());
+}
+void URpgPlay::CloseInspection()
+{
+    if (!State || !State->Pinned) return;
+    State->Pinned.Reset();
+    if (OnPanel) OnPanel(BuildPanel());
+}
+
 void URpgPlay::SyncTargetRings(const FRpgPanelModel& Model)
 {
     if (!IsValid(Board)) return;
@@ -899,6 +919,7 @@ void URpgPlay::ChooseLine(const FRpgLineChoice& Choice)
 void URpgPlay::CancelOrLeave()
 {
     if (RestartPrompt.BlocksPlay()) { CancelRestart(); return; }
+    if (State && State->Pinned) { CloseInspection(); return; }
     if (ArmedVerb) CancelSelection(); else Leave();
 }
 
@@ -1485,24 +1506,20 @@ void URpgPlay::AddRecord(const FString& Line)
 
 namespace
 {
-FString DescribeAttackPreview(const rpgwire::Declaration& action, const std::string& member, const FString& name)
+FRpgInspection Inspect(const rpgwire::Declaration& action, const std::string& member, const FString& name)
 {
     const auto focus = action.Focus(member);
-    TArray<FString> lines{(action.attackName.empty() ? FString(TEXT("Attack")) : Read(action.attackName)) + TEXT(" → ") + name};
-    lines.Add(focus.candidateAvailable.value_or(false) ? TEXT("Available") : focus.why.empty() ? TEXT("Unavailable") : Read(focus.why));
-    for (const auto& [key,value] : action.details) lines.Add(Read(key) + TEXT(": ") + Read(value));
-    auto append = [&](const auto& effects, const FString& heading) {
-        if (!effects.empty()) lines.Add(heading);
-        for (const auto& e : effects)
-        {
-            const TCHAR* state = e.state == 1 ? TEXT("Applies") : e.state == 2 ? TEXT("Does not apply") : e.state == 3 ? TEXT("Depends") : TEXT("Unavailable");
-            lines.Add(Read(e.name) + TEXT(" · ") + state + (e.participation == 2 ? TEXT(" · later choice") : TEXT("")));
-            if (!e.benefit.empty()) lines.Add(Read(e.benefit));
-            if (!e.reason.empty()) lines.Add(Read(e.reason));
-        }
+    FRpgInspection answer;
+    answer.Action = action.attackName.empty() ? FString(TEXT("Attack")) : Read(action.attackName);
+    answer.Target = name; answer.Description = Read(action.description);
+    answer.bAvailable = action.available && focus.candidateAvailable.value_or(false);
+    answer.Refusal = Read(action.available ? focus.why : action.why);
+    for (const auto& [key,value] : action.details) answer.Facts.Emplace(Read(key),Read(value));
+    auto project = [](const auto& rows, auto& out) {
+        for (const auto& e : rows) out.Add({Read(e.name),Read(e.description),Read(e.benefit),Read(e.reason),Read(e.source),e.state,e.participation});
     };
-    append(focus.actor,TEXT("Your effects")); append(focus.held,TEXT("Effects on ") + name);
-    return FString::Join(lines,TEXT("\n"));
+    project(focus.actor,answer.ActorEffects); project(focus.held,answer.HeldEffects);
+    return answer;
 }
 }
 
@@ -1518,6 +1535,19 @@ FRpgPanelModel URpgPlay::BuildPanel() const
         const auto* id = FindIdentity(State->Identities, member);
         return id && !id->name.empty() ? Read(id->name) : FString(TEXT("Someone"));
     };
+    if (State->Pinned)
+    {
+        Model.bHasPin = true;
+        const auto& pin = State->Pinned.GetValue();
+        if (Board->HasFigure(pin.Member))
+            for (const auto& row : State->Afforded_.declarations)
+                if (row.verb == kAttack && Read(row.id) == pin.Selector)
+                {
+                    for (const auto& target : row.targets)
+                        if (Read(target.member) == pin.Member) { Model.PinnedInfo = Inspect(row,target.member,label(pin.Member)); break; }
+                    break;
+                }
+    }
     if (ArmedVerb == kAttack)
     {
         Model.TargetSelector = AttackSelector;
@@ -1529,7 +1559,7 @@ FRpgPanelModel URpgPlay::BuildPanel() const
                 const auto member = Read(target.member);
                 if (!Board->HasFigure(member)) continue;
                 Model.TargetRows.Add({member,label(member),target.available});
-                if (member == FocusMember) Model.Preview = DescribeAttackPreview(row,target.member,label(member));
+                if (member == FocusMember) Model.FocusedInfo = Inspect(row,target.member,label(member));
             }
             break;
         }
@@ -1684,9 +1714,9 @@ bool FRpgPanelAttackTest::RunTest(const FString& Parameters)
     TestEqual(TEXT("arm attack without swinging"), Play->ArmedVerb, 1);
     TestEqual(TEXT("both drawn candidates are inspectable"),Play->BuildPanel().TargetRows.Num(),2);
     Play->FocusTarget(Member);
-    TestTrue(TEXT("current target's bonus and base reach shown"),Play->BuildPanel().Preview.Contains(TEXT("+1d6 damage")) && Play->BuildPanel().Preview.Contains(TEXT("5 ft")));
+    TestTrue(TEXT("current target's bonus and base reach shown"),Play->BuildPanel().CompactText().Contains(TEXT("+1d6 damage")) && Play->BuildPanel().CompactText().Contains(TEXT("5 ft")));
     Play->FocusTarget(TEXT("far"));
-    TestTrue(TEXT("refusal replaces bonus"),Play->BuildPanel().Preview.Contains(TEXT("Out of reach")) && !Play->BuildPanel().Preview.Contains(TEXT("+1d6 damage")));
+    TestTrue(TEXT("refusal replaces bonus"),Play->BuildPanel().CompactText().Contains(TEXT("Out of reach")) && !Play->BuildPanel().CompactText().Contains(TEXT("+1d6 damage")));
     Play->SelectTarget(Member,TEXT("stale-weapon"));
     Play->ClickFigure(TEXT("far")); TestEqual(TEXT("refused click remains armed"),Play->ArmedVerb,1);
     TestEqual(TEXT("not sent before target"), Swings, 0);
@@ -1695,6 +1725,32 @@ bool FRpgPanelAttackTest::RunTest(const FString& Parameters)
     TestEqual(TEXT("selection consumed"), Play->ArmedVerb, 0);
     World->DestroyWorld(false);
     return !HasAnyErrors();
+}
+
+RPG_PANEL_TEST(FPinnedInspectionTest,"PinnedInspectionFollowsItsOfferNotThePointer")
+bool FPinnedInspectionTest::RunTest(const FString&)
+{
+    auto* World=UWorld::CreateWorld(EWorldType::Game,false); auto* Board=World->SpawnActor<ARpgBoard>();
+    auto* Play=URpgPlay::Create(Board,Board,{},{},{}); Play->State=MakeShared<URpgPlay::FState,ESPMode::ThreadSafe>(FRpgTarget{}); Play->bReady=true;
+    Play->State->Identities={{"a",{},"Guard"},{"b",{},"Guard"}};
+    Board->PlaceFigure(TEXT("a"),ERpgSide::Npc,{1,0}); Board->PlaceFigure(TEXT("b"),ERpgSide::Npc,{-1,0});
+    auto& Attack=Play->State->Afforded_.declarations.emplace_back(); Attack.id="weapon1"; Attack.verb=1; Attack.available=true;
+    Attack.description="Strike in reach"; Attack.targets={{"a",{},true},{"b","too far",false}};
+    rpgwire::ActionEffect Effect; Effect.id="feature"; Effect.name="Opening"; Effect.description="Explains the opportunity"; Effect.benefit="+1d6";
+    Attack.effects={Effect}; Attack.targets[1].answers={{"feature","alone",{},3}};
+    int sends=0; Play->TestAct=[&](const auto&){++sends;};
+    Play->PressVerb(1); Play->FocusTarget(TEXT("a")); Play->PinInspection(); Play->FocusTarget(TEXT("b"));
+    auto panel=Play->BuildPanel();
+    TestTrue(TEXT("compact B, detailed A despite same name"),panel.CompactText().Contains(TEXT("too far")) && !panel.CompactText().Contains(TEXT("+1d6")) && panel.DetailsText().Contains(TEXT("+1d6")) && panel.DetailsText().Contains(TEXT("Explains the opportunity")));
+    Attack.targets[0].answers={{"feature","no longer applies",{},2}};
+    panel=Play->BuildPanel(); TestTrue(TEXT("pinned A updates without cached benefit"),panel.DetailsText().Contains(TEXT("no longer applies")) && !panel.DetailsText().Contains(TEXT("+1d6")));
+    Attack.targets.erase(Attack.targets.begin()); panel=Play->BuildPanel();
+    TestTrue(TEXT("withdrawn A never substituted by B"),panel.DetailsText().Contains(TEXT("no longer current")) && !panel.DetailsText().Contains(TEXT("too far")));
+    Play->CancelOrLeave(); TestTrue(TEXT("Escape only closes details"),Play->BuildPanel().DetailsText().IsEmpty() && Play->ArmedVerb==1 && !Play->bLeaving);
+    Play->PinTarget(TEXT("withdrawn weapon"),TEXT("b")); TestFalse(TEXT("stale Pin button is inert"),Play->BuildPanel().bHasPin);
+    Play->PinInspection(); TestTrue(TEXT("can pin B directly"),Play->BuildPanel().PinnedInfo.IsSet());
+    Play->Retire(); TestFalse(TEXT("no pin survives seat retirement"),Play->State->Pinned.IsSet());
+    TestEqual(TEXT("inspection sends no verb"),sends,0); World->DestroyWorld(false); return !HasAnyErrors();
 }
 
 RPG_PANEL_TEST(FRpgPanelStandingTest, "StandingListsFigures")

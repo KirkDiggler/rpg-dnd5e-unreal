@@ -17,7 +17,7 @@ bool FRpgNoEndTurnKeyTest::RunTest(const FString& Parameters)
     // Lock the complete discrete chord/event surface: held controls must have
     // both edges, and an extra action (e.g. E -> End Turn) cannot hide in it.
     TSet<TPair<FKey, EInputEvent>> Expected;
-    for (const FKey& Key : {EKeys::LeftMouseButton, EKeys::F, EKeys::Escape})
+    for (const FKey& Key : {EKeys::LeftMouseButton, EKeys::F, EKeys::I, EKeys::Escape})
         Expected.Add({Key, IE_Pressed});
     const TMap<FKey, bool ARpgPlayerController::*> Held{
         {EKeys::Q, &ARpgPlayerController::bQHeld}, {EKeys::E, &ARpgPlayerController::bEHeld},

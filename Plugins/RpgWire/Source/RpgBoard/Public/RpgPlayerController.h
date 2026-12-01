@@ -25,6 +25,7 @@ private:
     friend class FRpgRotateControlTest;
     friend class FRpgNoEndTurnKeyTest;
     void OnClick();
+    void OnInspect();
     void OnWheel(float Axis);
     void BeginPan();
     void EndPan();
