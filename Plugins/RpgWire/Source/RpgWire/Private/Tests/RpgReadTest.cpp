@@ -45,6 +45,23 @@ bool FRpgReadFloorTest::RunTest(const FString& Parameters)
     return !HasAnyErrors();
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAttackCheckFallTest, "RpgWire.Read.AttackCheckAndExplicitFall", EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FAttackCheckFallTest::RunTest(const FString&)
+{
+    namespace v2 = dnd5e::api::session::v1alpha2;
+    v2::Act wire; wire.set_act("attack:one");
+    auto* swing = wire.mutable_attack(); swing->mutable_to()->set_id("gate-1");
+    swing->set_outcome(v2::ATTACK_OUTCOME_HIT); swing->set_damage(4);
+    auto* roll = swing->mutable_roll(); roll->set_total(20); roll->set_against(13); roll->add_dice(15);
+    rpgwire::Act out; rpgwire::ReadAct(wire,out);
+    TestTrue(TEXT("the card and reader get structured swing facts"), out.check && out.check->against == 13 && out.check->total == 20 && out.check->faces == std::vector<int>{15} && out.damage == 4 && out.detail == "hit");
+    swing->clear_roll(); swing->set_outcome(v2::ATTACK_OUTCOME_WARDED); rpgwire::ReadAct(wire,out);
+    TestTrue(TEXT("a ward is not a miss or a zero attack roll"), !out.check && !out.damage && out.detail == "warded");
+    auto* state = wire.mutable_state(); state->set_change(v2::STATE_KIND_DOWNED); state->mutable_party()->set_id("gate-1"); state->mutable_downed();
+    rpgwire::ReadAct(wire,out); TestTrue(TEXT("a separate disclosed fall keeps cause and who"), out.display == rpgwire::Act::Kind::Fall && out.act == "attack:one" && out.subject == "gate-1");
+    return !HasAnyErrors();
+}
+
 // An absent field is observably different from a carried empty ref.
 template <typename T>
 static bool HasExactAppearance(const T& Member, const char* Expected)

@@ -137,11 +137,7 @@ void SRpgHistoryView::AddEntry(int32 Index)
     if (Entry.Check)
     {
         const auto& Roll = Entry.Check.GetValue();
-        FString Summary = Roll.DieSize ? FString::Printf(TEXT("d%d: %d"), Roll.DieSize, Roll.Total) :
-            (Roll.Label.IsEmpty() ? FString() : Roll.Label + TEXT(" ")) + FString::FromInt(Roll.Total);
-        if (Roll.Against) Summary += FString::Printf(TEXT(" vs DC %d"), *Roll.Against);
-        if (Roll.Beaten) Summary += *Roll.Beaten ? TEXT(" — beaten") : TEXT(" — not beaten");
-        Card->AddSlot().AutoHeight()[Words(Summary, 16)];
+        Card->AddSlot().AutoHeight()[Words(Roll.Summary(Entry.bAttackCheck), 16)];
         TArray<FString> Details, Faces;
         if (!Roll.Expression.IsEmpty()) Details.Add(Roll.Expression);
         for (auto Face : Roll.Faces) Faces.Add(FString::FromInt(Face));

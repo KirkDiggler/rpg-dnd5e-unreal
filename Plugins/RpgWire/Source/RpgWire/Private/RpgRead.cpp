@@ -126,6 +126,10 @@ void ReadAct(const v2::Act& wire, Act& out, const std::vector<Member>& roster)
             const auto& attack = wire.attack();
             out.subject = attack.by().id();
             out.target = attack.to().id();
+            if (attack.outcome() == v2::ATTACK_OUTCOME_HIT) { out.detail = attack.critical() ? "critical hit" : "hit"; out.damage = attack.damage(); }
+            else if (attack.outcome() == v2::ATTACK_OUTCOME_MISS) out.detail = "miss";
+            else if (attack.outcome() == v2::ATTACK_OUTCOME_WARDED) out.detail = "warded";
+            if (attack.has_roll()) out.check = ReadCheck(attack.roll(), attack.attack().name());
             if (attack.has_roll())
                 out.roll_line = RollLine(attack.roll(), attack.attack().name(), "AC",
                     attack.critical() ? "critical hit" : attack.outcome() == v2::ATTACK_OUTCOME_HIT ? "hit" :
@@ -217,7 +221,10 @@ void ReadAct(const v2::Act& wire, Act& out, const std::vector<Member>& roster)
             if (wire.sneak().has_roll()) out.roll_line = RollLine(wire.sneak().roll(), "Stealth", "DC");
             break;
         case v2::Act::kRest: out.subject = wire.rest().by().id(); break;
-        case v2::Act::kState: out.subject = wire.state().party().id(); break;
+        case v2::Act::kState:
+            out.subject = wire.state().party().id();
+            if (wire.state().change() == v2::STATE_KIND_DOWNED) out.display = Act::Kind::Fall;
+            break;
         case v2::Act::kRelocate: out.subject = wire.relocate().mover().id(); break;
         case v2::Act::kBarred: out.subject = wire.barred().mover().id(); break;
         case v2::Act::kInteract: out.subject = wire.interact().actor().id(); break;

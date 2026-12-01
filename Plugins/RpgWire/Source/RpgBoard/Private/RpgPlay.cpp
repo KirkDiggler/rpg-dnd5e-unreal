@@ -1,4 +1,5 @@
 #include "RpgPlay.h"
+#include "RpgRollReveal.h"
 #include "RpgDescribe.h"
 
 #include "Async/Async.h"
@@ -173,6 +174,8 @@ struct URpgPlay::FState
     TSharedPtr<rpgwire::RecordStream, ESPMode::ThreadSafe> Stream;
     TSharedPtr<rpgwire::StoryReader, ESPMode::ThreadSafe> Story;
     // These read models belong to the game thread after marshal.
+    FRpgRollReveal Roll;
+    TArray<FRpgStoryEntry> HeldHistory;
     rpgwire::Afforded Afforded_;
     FRoster Roster;
     rpgwire::RestartTicket Restart;
@@ -347,7 +350,7 @@ void URpgPlay::Join(const FRpgTarget& Target)
                         const auto* Target = FindIdentity(Roster, Read(Act.target));
                         Act.subject_name = Subject ? Subject->name : std::string{};
                         Act.target_name = Target ? Target->name : std::string{};
-                        AppendEvent(*Owner->History, Act, Read(Owner->State->Options.member));
+                        Owner->AcceptStory(Act);
                         UE_LOG(LogRpgPlay, Display, TEXT("EVENTS act id=%s %s"), *Read(Act.id), *DescribeAct(Act, {}));
                         if (Owner->bReady && Owner->OnPanel) Owner->OnPanel(Owner->BuildPanel());
                     });
@@ -359,6 +362,8 @@ void URpgPlay::Join(const FRpgTarget& Target)
                         if (auto* Owner = Weak.Get(); Owner && Owner->State && !Owner->bLeaving)
                         {
                             UE_LOG(LogRpgPlay, Display, TEXT("EVENTS restarted"));
+                            Owner->State->HeldHistory.Reset();
+                            Owner->FinishRoll(Owner->State->Roll.Card.Ticket);
                             Owner->History = MakeShared<TArray<FRpgStoryEntry>>();
                             if (Owner->bReady && Owner->OnPanel) Owner->OnPanel(Owner->BuildPanel());
                         }
@@ -628,6 +633,26 @@ void URpgPlay::RefreshLayout(const FLayoutFrame& Frame)
     Board->BuildWalls(Frame.Walls);
 }
 
+uint64 URpgPlay::BeginRoll(const FString& Target)
+{
+    return State->Roll.Begin(Target);
+}
+
+void URpgPlay::FinishRoll(uint64 Ticket)
+{
+    if (bLeaving || !State || !State->Roll.End(Ticket)) return;
+    History->Append(MoveTemp(State->HeldHistory));
+    const FString Id = State->Roll.Target;
+    if (State->Observed.Contains(Id)) { ApplyObservedStanding(Id); ShowObservation(Id); }
+    PublishStatus();
+}
+
+void URpgPlay::AcceptStory(const rpgwire::Act& Event)
+{
+    // An ordered suffix, rather than hiding a strike but admitting the fall below it.
+    AppendEvent(State->Roll.Held() ? State->HeldHistory : *History, Event, Read(State->Options.member));
+}
+
 void URpgPlay::QueueFloor(const FString& Id, TArray<FIntPoint> Cells)
 {
     if (Id.IsEmpty() || Cells.IsEmpty()) return;
@@ -839,6 +864,8 @@ void URpgPlay::Act(FAct Request)
 #if WITH_DEV_AUTOMATION_TESTS
     if (TestAct) { TestAct(Request.Verb, Request.Member); return; }
 #endif
+    if (Request.Verb == kAttack && State->Roll.Held()) return;
+    const uint64 Ticket = Request.Verb == kAttack ? BeginRoll(Request.Member) : 0;
     bActing = true;
     const TCHAR* Verb = Request.Verb == kAttack ? TEXT("attack") : Request.Verb == kMove ? TEXT("move") : Request.Verb == kSpeak ? TEXT("speak") : Request.Verb == WaitVerb ? TEXT("wait") : TEXT("end-turn");
     const FString Actor = Read(State->Options.member);
@@ -847,12 +874,13 @@ void URpgPlay::Act(FAct Request)
     const auto Declaration = rpgwire::DeclarationFor(State->Afforded_, Request.Verb);
     const TWeakObjectPtr<URpgPlay> Weak(this);
     const TSharedPtr<FState, ESPMode::ThreadSafe> Active = State;
-    Async(EAsyncExecution::ThreadPool, [Weak, Active, Request = MoveTemp(Request), Declaration, Verb]
+    Async(EAsyncExecution::ThreadPool, [Weak, Active, Request = MoveTemp(Request), Declaration, Verb, Ticket]
     {
         const auto& Options = Active->Options;
         auto& Session = *Active->Session;
         std::string Error;
         std::string Words;
+        TOptional<FRpgRollResult> Result;
         bool Ok;
         if (Request.Verb == kMove)
         {
@@ -864,6 +892,12 @@ void URpgPlay::Act(FAct Request)
         {
             rpgwire::Swing Swing;
             Ok = Session.Attack(Options.session, Options.member, Wire(Request.Member), Declaration, &Swing, &Error);
+            if (Ok && !Swing.paused && !Swing.warded)
+            {
+                auto& Value = Result.Emplace(); Value.Check.Faces.Add(Swing.roll);
+                Value.Check.Total = Swing.total; Value.Check.Against = Swing.against;
+                Value.Verdict = Swing.critical ? TEXT("Critical hit") : Swing.hit ? TEXT("Hit") : TEXT("Miss");
+            }
         }
         else if (Request.Verb == kSpeak)
         {
@@ -884,11 +918,16 @@ void URpgPlay::Act(FAct Request)
         rpgwire::Afforded Offered;
         std::string AffordError;
         const bool Refreshed = Session.Afford(Options.session, Options.member, &Offered, &AffordError);
-        AsyncTask(ENamedThreads::GameThread, [Weak, Verb, Ok, bWait, Refreshed, Offered = MoveTemp(Offered),
+        AsyncTask(ENamedThreads::GameThread, [Weak, Verb, Ok, bWait, Refreshed, Ticket, Result = MoveTemp(Result), Offered = MoveTemp(Offered),
             Last = Read(Words), RefreshWhy = Read(AffordError)]
         {
             URpgPlay* Play = Weak.Get();
-            if (!Play) return;
+            if (!Play || Play->bLeaving) return;
+            if (Ticket)
+            {
+                if (!Result || !Play->OnPanel) Play->FinishRoll(Ticket);
+                else Play->State->Roll.Ready(Ticket, *Result);
+            }
             if (!Ok)
             {
                 UE_LOG(LogRpgPlay, Display, TEXT("REFUSED %s %s"), Verb, *Last);
@@ -1007,15 +1046,22 @@ void URpgPlay::QueueView(uint64 Boundary, FViewFrame Frame)
             if (!Play || Play->bLeaving || Play->State->ShownVersion.FindRef(Id) > Version) return;
             Play->State->ShownVersion.Add(Id, Version);
             Play->State->Observed.Add(Id, Seen);
-            if (Seen.has_position && Seen.standing) Play->State->Standing.Add(Id, Seen.standing);
-            else Play->State->Standing.Remove(Id);
-            Play->State->Words.Add(Id, {Read(Seen.stance), Seen.standing == 2});
+            Play->ApplyObservedStanding(Id);
             Play->ShowObservation(Id);
         });
     }
     if (NeedIdentity && State->Session) { State->bReadRoster = true; RefreshBoard(); }
     UE_LOG(LogRpgPlay, Display, TEXT("VIEW sightings=%d words=%d"), static_cast<int32>(Frame.Rows.size()), Count);
     Board->AtLanding(Boundary, [Weak] { if (auto* Play = Weak.Get(); Play && !Play->bLeaving) Play->PublishStatus(); });
+}
+
+void URpgPlay::ApplyObservedStanding(const FString& Id)
+{
+    const auto& Seen = State->Observed.FindChecked(Id);
+    const bool DelayFall = Seen.standing == 2 && State->Roll.Held() && Id == State->Roll.Target;
+    if (!Seen.has_position || !Seen.standing) State->Standing.Remove(Id);
+    else if (!DelayFall) State->Standing.Add(Id, Seen.standing);
+    State->Words.Add(Id, {Read(Seen.stance), State->Standing.FindRef(Id) == 2});
 }
 
 void URpgPlay::ShowObservation(const FString& Id)
@@ -1033,7 +1079,7 @@ void URpgPlay::ShowObservation(const FString& Id)
     {
         const auto Ghost = Board->Shadows.FindRef(Id);
         if (FVector2D(Ghost->GetActorLocation()).Equals(CentreOf(At), 0.01) &&
-            (!Seen->standing || Board->ShadowStanding.FindRef(Id) == Seen->standing)) return;
+            (!State->Standing.Contains(Id) || Board->ShadowStanding.FindRef(Id) == State->Standing.FindRef(Id))) return;
     }
     const bool NewLive = !Board->HasFigure(Id);
     if (NewLive)
@@ -1124,6 +1170,35 @@ bool FRpgFloorLandingsTest::RunTest(const FString& Parameters)
         World->DestroyWorld(false);
     }
     return !HasAnyErrors();
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FOneRollRevealTest, "RpgBoard.Roll.OneRevealFeedsBoardAndHistory", EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FOneRollRevealTest::RunTest(const FString&)
+{
+    UWorld* World = UWorld::CreateWorld(EWorldType::Game,false);
+    auto* Board = World->SpawnActor<ARpgBoard>(); auto* Play = URpgPlay::Create(Board,Board,{},{},{});
+    Play->State = MakeShared<URpgPlay::FState,ESPMode::ThreadSafe>(FRpgTarget{{},{},TEXT("me"),{}}); Play->bReady = true;
+    rpgwire::Sighting seen; seen.id="gate-1"; seen.has_position=seen.current_sight=true; seen.standing=1;
+    const FString Id(TEXT("gate-1")); Board->PlaceFigure(Id,ERpgSide::Monster,{0,0}); Play->QueueView(0,{{seen}});
+    const uint64 Ticket=Play->BeginRoll(Id); seen.standing=2; auto other=seen; other.id="other";
+    Play->QueueView(0,{{seen,other}});
+    rpgwire::Act hit; hit.display=rpgwire::Act::Kind::Attack; hit.act="attack:one"; hit.subject="me"; hit.target="gate-1"; hit.detail="hit"; hit.damage=4;
+    hit.check.emplace().total=20; hit.check->against=13; hit.check->faces={15}; Play->AcceptStory(hit);
+    auto fall=rpgwire::Act{}; fall.display=rpgwire::Act::Kind::Fall; fall.subject="gate-1"; fall.act=hit.act; Play->AcceptStory(fall);
+    FRpgRollResult Result; Result.Check.Total=20; Result.Check.Against=13; Result.Check.Faces={15}; Result.Verdict=TEXT("Hit");
+    Play->State->Roll.Ready(Ticket,Result);
+    Play->FinishRoll(Ticket+1);
+    TestTrue(TEXT("a rolling card does not expose the received result"), Play->BuildPanel().Roll.Phase==ERpgRollPhase::Rolling && !Play->BuildPanel().Roll.Result);
+    TestTrue(TEXT("until the matching roll settles: prior pose and no outcome in either reader"), Play->BuildPanel().Standing.FindRef(Id)==1 && !Board->Downed.FindRef(Id) && Play->History->IsEmpty());
+    TestEqual(TEXT("unrelated standing is not held"), Play->BuildPanel().Standing.FindRef(TEXT("other")),2);
+    Play->FinishRoll(Ticket); Play->FinishRoll(Ticket);
+    TestTrue(TEXT("one release shows the actual fall once and preserves the related check"), Play->BuildPanel().Standing.FindRef(Id)==2 && Board->Downed.FindRef(Id) && Play->History->Num()==2 && (*Play->History)[0].bCue && (*Play->History)[0].Check && (*Play->History)[0].Group==(*Play->History)[1].Group && (*Play->History)[1].Sentence.Contains(TEXT("falls")));
+    auto Settled = Play->BuildPanel().Roll;
+    TestTrue(TEXT("settled die and retained check agree without parsing text"), Settled.Phase==ERpgRollPhase::Settled && Settled.Result && Play->History->Num() && (*Play->History)[0].Check && Settled.Result->Check.Summary(true) == (*Play->History)[0].Check->Summary(true));
+    seen.standing=1; Play->QueueView(0,{{seen}}); auto Second=Play->BeginRoll(Id); Play->FinishRoll(Second); Play->AcceptStory(hit);
+    TestTrue(TEXT("cancellation before a roll produces no fake die"), Play->BuildPanel().Roll.Phase==ERpgRollPhase::Hidden);
+    TestTrue(TEXT("hit alone never lowers the target; late story is not stranded"), !Board->Downed.FindRef(Id) && Play->History->Num()==3);
+    World->DestroyWorld(false); return !HasAnyErrors();
 }
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FRpgPatrolLandingTest, "RpgBoard.Sight.PatrolMemoryAndItsWithdrawalLandWithTheObserver", EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
@@ -1255,6 +1330,7 @@ FRpgPanelModel URpgPlay::BuildPanel() const
     if (!State) return {};
     auto Model = MakePanel(State->Afforded_, TurnMember, Read(State->Options.member), State->Standing, Record, WaitReason);
     Model.History = History;
+    Model.Roll = State->Roll.Card;
     Model.Restart = RestartPrompt.Stage; Model.RestartError = RestartError;
     if (ArmedVerb == kSpeak && !SpeechTarget.IsEmpty())
         for (const auto& Row : State->Afforded_.declarations)

@@ -277,6 +277,7 @@ bool Session::Attack(const std::string& session, const std::string& attacker, co
     out->against = response.against();
     out->hit = response.hit();
     out->critical = response.critical();
+    out->paused = response.paused(); out->warded = response.warded();
     out->damage = response.damage();
     return true;
 }

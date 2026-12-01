@@ -60,6 +60,7 @@ public:
 private:
     friend class URpgPlay;
     friend class FRpgNativeDownedTest;
+    friend class FOneRollRevealTest;
     friend class FRpgPatrolLandingTest;
     friend class FRpgFloorLandingsTest;
     TSharedPtr<const FRpgManifest> Manifest;

@@ -80,6 +80,7 @@ struct Swing
     bool hit = false;
     bool critical = false;
     int damage = 0;
+    bool paused = false, warded = false;
 };
 
 /// The selector a verb carries for `verb` (1 attack, 2 move, 3 end turn), when
@@ -152,7 +153,7 @@ struct FloorDiscovery
 // One act addressed to the seated reader. Names come only from its roster.
 struct Act
 {
-    enum class Kind { Other, Walk, Attack, Speech, Answer, Narration, Temper, Door, Hold, Stay, Join };
+    enum class Kind { Other, Walk, Attack, Speech, Answer, Narration, Temper, Door, Hold, Stay, Join, Fall };
     std::string id;
     std::uint64_t at = 0;
     std::string act;
@@ -164,6 +165,7 @@ struct Act
     std::string words, roll_line, text;
     std::optional<StoryCheck> check;
     std::optional<FloorDiscovery> floor;
+    std::optional<int> damage;
     int kind = 0; // generated oneof case, for diagnostics
     Kind display = Kind::Other;
     std::string speech_verb;

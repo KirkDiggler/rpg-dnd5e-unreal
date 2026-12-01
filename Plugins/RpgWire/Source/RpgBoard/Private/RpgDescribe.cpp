@@ -56,6 +56,7 @@ FString DescribeAct(const rpgwire::Act& Event, const FRpgPanelModel&)
         case Kind::Walk: Line = Frame(Subject, TEXT("walks")); break;
         case Kind::Stay: Line = Frame(Subject, TEXT("waits")); break;
         case Kind::Attack: Line = Frame(Frame(Subject, TEXT("strikes")), Target); break;
+        case Kind::Fall: Line = Frame(Subject, TEXT("falls")); break;
         case Kind::Join: Line = Frame(Subject, TEXT("joins")); break;
         default: Line = Frame(Subject, Verb); break;
     }
@@ -86,6 +87,14 @@ void AppendEvent(TArray<FRpgStoryEntry>& Entries, const rpgwire::Act& Event, con
     using K = rpgwire::Act::Kind;
     Row.Kind = Event.display == K::Speech ? TEXT("Speech") : Event.display == K::Answer ? TEXT("Answer") : EventString(Event.verb);
     if (Row.Kind.IsEmpty()) Row.Kind = Event.display == K::Join ? TEXT("Join") : TEXT("Event");
+    if (Event.display == K::Attack && !Event.detail.empty())
+    {
+        Row.Kind = EventString(Event.detail);
+        Sentence += TEXT(" — ") + Row.Kind;
+        if (Event.damage) Sentence += FString::Printf(TEXT(", %d damage"), *Event.damage);
+        Row.bAttackCheck = Event.check.has_value();
+    }
+    if (Event.display == K::Fall) Row.Kind = TEXT("Fall");
     Row.Sentence = MoveTemp(Sentence);
     Row.Words = EventString(Event.words);
     // A world round can deliver dozens of patrol moves and table picks after one reply.
