@@ -211,6 +211,7 @@ struct URpgPlay::FAct
     std::vector<rpgwire::Cell> Path;
     FString Arg;
     rpgwire::SpeechLine Speech;
+    std::string Selector;
 };
 
 bool FRpgTarget::Parse(const FString& CommandLine, FRpgTarget& Out, FString& Why)
@@ -425,7 +426,7 @@ void URpgPlay::ConfirmRestart()
 void URpgPlay::Retire()
 {
     if (bLeaving || !State) return;
-    if (IsValid(Board)) Board->SetSpeechRings({}, {});
+    if (IsValid(Board)) Board->SetTargetRings({}, {});
     bLeaving = true; bReady = bJoining = false;
     OnStatus = {}; OnPanel = {}; OnReady = {}; OnLeft = {};
     const auto Active = State;
@@ -613,7 +614,7 @@ void URpgPlay::RefreshBoard()
                 Play->State->Identities = MoveTemp(Members);
                 for (const auto& Member : Roster)
                     Play->ShowObservation(Member.Key); // only testimony already released to the board
-                if (Play->ArmedVerb == kSpeak) Play->PublishStatus();
+                if (Play->ArmedVerb) Play->PublishStatus();
             }
             if (GotAtlas)
             {
@@ -796,11 +797,17 @@ void URpgPlay::ClickFigure(const FString& Member)
     if (!CanAct(TEXT("click"))) return;
     if (ArmedVerb == kSpeak)
     {
-        SelectSpeechTarget(Member);
+        SelectTarget(Member);
         return;
     }
-    CancelSelection();
     FAct Request;
+    if (ArmedVerb == kAttack)
+    {
+        const auto Model = BuildPanel();
+        if (!Model.TargetRows.ContainsByPredicate([&](const auto& Row){ return Row.Member == Member && Row.bAvailable; })) return;
+        Request.Selector = Wire(AttackSelector);
+    }
+    CancelSelection();
     Request.Verb = kAttack;
     Request.Member = Member;
     Request.Arg = Member;
@@ -842,37 +849,42 @@ void URpgPlay::SetActingFromTurn()
 
 void URpgPlay::CancelSelection()
 {
-    const bool bSpeech = ArmedVerb == kSpeak;
-    ArmedVerb = 0; SpeechTarget.Reset(); SpeechPreview.Reset();
-    if (bSpeech) { LastWords.Reset(); PublishStatus(); }
+    const bool bArmed = ArmedVerb != 0;
+    ArmedVerb = 0; SpeechTarget.Reset(); FocusMember.Reset(); AttackSelector.Reset();
+    if (bArmed) { LastWords.Reset(); PublishStatus(); }
 }
 
-void URpgPlay::SelectSpeechTarget(const FString& Member)
+void URpgPlay::SelectTarget(const FString& Member, const FString& ExpectedSelector)
 {
+    if (ExpectedSelector != AttackSelector) return;
+    if (ArmedVerb == kAttack) { ClickFigure(Member); return; }
     if (ArmedVerb != kSpeak || !CanAct(TEXT("select speaker"))) return;
     const auto Model = BuildPanel();
-    const auto* Row = Model.SpeechTargets.FindByPredicate([&](const auto& Target){ return Target.Member == Member; });
+    const auto* Row = Model.TargetRows.FindByPredicate([&](const auto& Target){ return Target.Member == Member; });
     if (!Row) return;
     SpeechTarget = Member;
-    SpeechPreview.Reset();
+    FocusMember.Reset();
     LastWords = TEXT("Speaking to ") + Row->Label + TEXT(" · choose a line");
     PublishStatus();
 }
 
-void URpgPlay::PreviewSpeechTarget(const FString& Member)
+void URpgPlay::FocusTarget(const FString& Member)
 {
-    if (ArmedVerb != kSpeak || !SpeechTarget.IsEmpty() || bLeaving || !IsValid(Board)) return;
-    SpeechPreview = Member;
-    SyncSpeechRings(BuildPanel()); // preview neither rebuilds the menu nor sends a verb
+    if (!BrowsingTargets() || FocusMember == Member || bLeaving || !IsValid(Board)) return;
+    FocusMember = Member;
+    const auto Model = BuildPanel();
+    SyncTargetRings(Model);
+    if (OnPanel) OnPanel(Model); // content changes, not the row under the pointer
 }
 
-void URpgPlay::SyncSpeechRings(const FRpgPanelModel& Model)
+void URpgPlay::SyncTargetRings(const FRpgPanelModel& Model)
 {
     if (!IsValid(Board)) return;
     TArray<FString> Members;
-    for (const auto& Row : Model.SpeechTargets) Members.Add(Row.Member);
-    if (!Members.Contains(SpeechPreview)) SpeechPreview.Reset();
-    Board->SetSpeechRings(Members, Model.SelectedSpeaker.IsEmpty() ? SpeechPreview : Model.SelectedSpeaker);
+    for (const auto& Row : Model.TargetRows)
+        if (Row.bAvailable || Row.Member == FocusMember) Members.Add(Row.Member);
+    if (!Members.Contains(FocusMember)) FocusMember.Reset();
+    Board->SetTargetRings(Members, Model.SelectedSpeaker.IsEmpty() ? FocusMember : Model.SelectedSpeaker);
 }
 
 void URpgPlay::ChooseLine(const FRpgLineChoice& Choice)
@@ -890,19 +902,20 @@ void URpgPlay::CancelOrLeave()
     if (ArmedVerb) CancelSelection(); else Leave();
 }
 
-void URpgPlay::PressVerb(int32 Verb)
+void URpgPlay::PressVerb(int32 Verb, const FString& Selector)
 {
     if (!CanAct(TEXT("verb"))) return;
     const auto Panel = BuildPanel();
-    if (!Panel.Verbs.ContainsByPredicate([Verb](const auto& Row) { return Row.Verb == Verb && Row.bEnabled; })) return;
-    if (ArmedVerb == kSpeak) CancelSelection();
+    const auto* Button = Panel.Verbs.FindByPredicate([&](const auto& Row) { return Row.Verb == Verb && Row.bEnabled && (Selector.IsEmpty() || Selector == Row.Selector); });
+    if (!Button) return;
+    if (ArmedVerb) CancelSelection();
     if (Verb == kEndTurn) EndTurn();
     else if (Verb == WaitVerb) Wait();
     else if (Verb == kAttack || Verb == kSpeak)
     {
         SpeechTarget.Reset(); ArmedVerb = Verb;
         if (Verb == kSpeak) { LastWords = TEXT("Say · choose a ringed figure or a name"); PublishStatus(); }
-        if (Verb == kAttack) UE_LOG(LogRpgPlay, Display, TEXT("ARM attack"));
+        if (Verb == kAttack) { AttackSelector = Button->Selector; LastWords = TEXT("Attack · inspect a target, click to swing"); PublishStatus(); UE_LOG(LogRpgPlay, Display, TEXT("ARM attack")); }
     }
 }
 
@@ -934,7 +947,7 @@ void URpgPlay::Act(FAct Request)
     const FString Actor = Read(State->Options.member);
     UE_LOG(LogRpgPlay, Display, TEXT("VERB %s %s%s"), Verb, *Actor,
         *(Request.Arg.IsEmpty() ? FString() : TEXT(" ") + Request.Arg));
-    const auto Declaration = rpgwire::DeclarationFor(State->Afforded_, Request.Verb);
+    const auto Declaration = Request.Selector.empty() ? rpgwire::DeclarationFor(State->Afforded_, Request.Verb) : Request.Selector;
     const TWeakObjectPtr<URpgPlay> Weak(this);
     const TSharedPtr<FState, ESPMode::ThreadSafe> Active = State;
     Async(EAsyncExecution::ThreadPool, [Weak, Active, Request = MoveTemp(Request), Declaration, Verb, Ticket]
@@ -1063,7 +1076,7 @@ void URpgPlay::PublishStatus()
         SpeechTarget.Reset();
         LastWords = TEXT("Speaker no longer offered · choose another");
     }
-    SyncSpeechRings(Model);
+    SyncTargetRings(Model);
     ReportStatus();
     if (OnStatus) OnStatus(StatusLine(TurnMember, State && State->Afforded_.clock == 2, LastWords));
     if (OnPanel && State && bReady) OnPanel(Model);
@@ -1437,7 +1450,7 @@ namespace
             const FString Why = Row.available ? FString() : Read(Row.why);
             switch (Row.verb)
             {
-            case kAttack: Model.Verbs.Add({kAttack, TEXT("Attack"), Row.available, Why}); break;
+            case kAttack: Model.Verbs.Add({kAttack, Row.attackName.empty() ? FString(TEXT("Attack")) : Read(Row.attackName), Row.available, Why, false, Read(Row.id)}); break;
             case kSpeak:
             {
                 // Free and checked lines can arrive as separate declarations for the same verb.
@@ -1470,6 +1483,29 @@ void URpgPlay::AddRecord(const FString& Line)
 #endif
 }
 
+namespace
+{
+FString DescribeAttackPreview(const rpgwire::Declaration& action, const std::string& member, const FString& name)
+{
+    const auto focus = action.Focus(member);
+    TArray<FString> lines{(action.attackName.empty() ? FString(TEXT("Attack")) : Read(action.attackName)) + TEXT(" → ") + name};
+    lines.Add(focus.candidateAvailable.value_or(false) ? TEXT("Available") : focus.why.empty() ? TEXT("Unavailable") : Read(focus.why));
+    for (const auto& [key,value] : action.details) lines.Add(Read(key) + TEXT(": ") + Read(value));
+    auto append = [&](const auto& effects, const FString& heading) {
+        if (!effects.empty()) lines.Add(heading);
+        for (const auto& e : effects)
+        {
+            const TCHAR* state = e.state == 1 ? TEXT("Applies") : e.state == 2 ? TEXT("Does not apply") : e.state == 3 ? TEXT("Depends") : TEXT("Unavailable");
+            lines.Add(Read(e.name) + TEXT(" · ") + state + (e.participation == 2 ? TEXT(" · later choice") : TEXT("")));
+            if (!e.benefit.empty()) lines.Add(Read(e.benefit));
+            if (!e.reason.empty()) lines.Add(Read(e.reason));
+        }
+    };
+    append(focus.actor,TEXT("Your effects")); append(focus.held,TEXT("Effects on ") + name);
+    return FString::Join(lines,TEXT("\n"));
+}
+}
+
 FRpgPanelModel URpgPlay::BuildPanel() const
 {
     if (!State) return {};
@@ -1477,7 +1513,29 @@ FRpgPanelModel URpgPlay::BuildPanel() const
     Model.History = History;
     Model.Roll = State->Roll.Card;
     Model.Restart = RestartPrompt.Stage; Model.RestartError = RestartError;
-    if (ArmedVerb != kSpeak || !IsValid(Board) || bLeaving) return Model;
+    if (!IsValid(Board) || bLeaving) return Model;
+    auto label = [&](const FString& member) {
+        const auto* id = FindIdentity(State->Identities, member);
+        return id && !id->name.empty() ? Read(id->name) : FString(TEXT("Someone"));
+    };
+    if (ArmedVerb == kAttack)
+    {
+        Model.TargetSelector = AttackSelector;
+        for (const auto& row : State->Afforded_.declarations)
+        {
+            if (row.verb != kAttack || !row.available || row.id.empty() || Read(row.id) != AttackSelector) continue;
+            for (const auto& target : row.targets)
+            {
+                const auto member = Read(target.member);
+                if (!Board->HasFigure(member)) continue;
+                Model.TargetRows.Add({member,label(member),target.available});
+                if (member == FocusMember) Model.Preview = DescribeAttackPreview(row,target.member,label(member));
+            }
+            break;
+        }
+        return Model;
+    }
+    if (ArmedVerb != kSpeak) return Model;
     for (const auto& Row : State->Afforded_.declarations)
     {
         if (Row.verb != kSpeak) continue;
@@ -1486,10 +1544,9 @@ FRpgPanelModel URpgPlay::BuildPanel() const
             const FString Member = Read(Line.member);
             const bool Enabled = Row.available && Line.enabled;
             if ((!Enabled && !Line.pending) || !Board->HasFigure(Member)) continue;
-            if (!Model.SpeechTargets.ContainsByPredicate([&](const auto& Target){ return Target.Member == Member; }))
+            if (!Model.TargetRows.ContainsByPredicate([&](const auto& Target){ return Target.Member == Member; }))
             {
-                const auto* Identity = FindIdentity(State->Identities, Member);
-                Model.SpeechTargets.Add({Member, Identity && !Identity->name.empty() ? Read(Identity->name) : FString(TEXT("Someone"))});
+                Model.TargetRows.Add({Member,label(Member)});
             }
             if (Member != SpeechTarget) continue;
             Model.SelectedSpeaker = Member;
@@ -1520,8 +1577,8 @@ bool FTwoSayTargetsTest::RunTest(const FString&)
         ++Sends;
     };
     Play->PressVerb(kSpeak); auto Panel=Play->BuildPanel();
-    TestTrue(TEXT("two Guard rows, distinct IDs, neither secret nor off-board adds a target"),Panel.SpeechTargets==TArray<FRpgSpeechTarget>{{TEXT("door"),TEXT("Guard")},{TEXT("bench"),TEXT("Guard")}});
-    Play->SelectSpeechTarget(TEXT("door")); auto Lines=Play->BuildPanel().Choices;
+    TestTrue(TEXT("two Guard rows, distinct IDs, neither secret nor off-board adds a target"),Panel.TargetRows==TArray<FRpgTargetRow>{{TEXT("door"),TEXT("Guard")},{TEXT("bench"),TEXT("Guard")}});
+    Play->SelectTarget(TEXT("door")); auto Lines=Play->BuildPanel().Choices;
     const FRpgLineChoice Door{TEXT("door"),TEXT("ask"),TEXT("Who's there?"),7,true};
     TestTrue(TEXT("menu selects only the door guard's offered line"),Lines==TArray<FRpgLineChoice>{Door});
     Play->ClickFigure(TEXT("bench")); Play->ChooseLine(Door);
@@ -1536,27 +1593,27 @@ bool FTwoSayTargetsTest::RunTest(const FString&)
     World->DestroyWorld(false); return !HasAnyErrors();
 }
 
-IMPLEMENT_SIMPLE_AUTOMATION_TEST(FSpeechRingsTest, "RpgBoard.Say.RingsFollowSelection", EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
-bool FSpeechRingsTest::RunTest(const FString&)
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FTargetRingsTest, "RpgBoard.Say.RingsFollowSelection", EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FTargetRingsTest::RunTest(const FString&)
 {
     auto* World=UWorld::CreateWorld(EWorldType::Game,false); auto* Board=World->SpawnActor<ARpgBoard>();
     auto* Play=URpgPlay::Create(Board,Board,{},{},{}); Play->State=MakeShared<URpgPlay::FState,ESPMode::ThreadSafe>(FRpgTarget{}); Play->bReady=true;
     Play->State->Afforded_={1,{{"talk",kSpeak,0,true,{},{},{{"a","talk","Talk",5,true},{"b","talk","Talk",5,true}}}}};
     Board->PlaceFigure(TEXT("a"),ERpgSide::Npc,{1,0}); Board->PlaceFigure(TEXT("b"),ERpgSide::Npc,{-1,0});
-    Play->PressVerb(kSpeak); TestTrue(TEXT("only both visible offers get rings"),Board->SpeechRings.Num()==2);
-    if (auto* Ring = Board->SpeechRings.FindRef(TEXT("a")).Get())
+    Play->PressVerb(kSpeak); TestTrue(TEXT("only both visible offers get rings"),Board->TargetRings.Num()==2);
+    if (auto* Ring = Board->TargetRings.FindRef(TEXT("a")).Get())
     {
         TestFalse(TEXT("ring cannot intercept clicks"), Ring->GetActorEnableCollision());
         Board->Figures.FindRef(TEXT("a"))->SetActorLocation({123.,234.,50.}); Board->Tick(0.f);
         TestTrue(TEXT("ring follows displayed body, not destination"),FVector2D(Ring->GetActorLocation()).Equals({123.,234.},.01));
     }
-    Play->PreviewSpeechTarget(TEXT("a")); TestEqual(TEXT("focus locates a"),Board->BrightSpeechRing,FString(TEXT("a")));
-    Play->PreviewSpeechTarget(TEXT("b")); Play->SelectSpeechTarget(TEXT("b")); Play->PreviewSpeechTarget({});
-    TestEqual(TEXT("selection survives leaving the row"),Board->BrightSpeechRing,FString(TEXT("b")));
-    Board->ShadowFigure(TEXT("b")); Play->PublishStatus(); TestFalse(TEXT("never ring a memory"),Board->SpeechRings.Contains(TEXT("b")));
+    Play->FocusTarget(TEXT("a")); TestEqual(TEXT("focus locates a"),Board->BrightTargetRing,FString(TEXT("a")));
+    Play->FocusTarget(TEXT("b")); Play->SelectTarget(TEXT("b")); Play->FocusTarget({});
+    TestEqual(TEXT("selection survives leaving the row"),Board->BrightTargetRing,FString(TEXT("b")));
+    Board->ShadowFigure(TEXT("b")); Play->PublishStatus(); TestFalse(TEXT("never ring a memory"),Board->TargetRings.Contains(TEXT("b")));
     TestTrue(TEXT("losing the figure withdraws its lines"),Play->BuildPanel().Choices.IsEmpty());
     Play->State->Afforded_.declarations.clear(); Play->PublishStatus();
-    TestTrue(TEXT("withdrawn offer removes the live target's ring"),Board->SpeechRings.IsEmpty());
+    TestTrue(TEXT("withdrawn offer removes the live target's ring"),Board->TargetRings.IsEmpty());
     Play->CancelOrLeave(); TestTrue(TEXT("Escape exits targeting only"),!Play->ArmedVerb && !Play->bLeaving);
     World->DestroyWorld(false); return !HasAnyErrors();
 }
@@ -1607,19 +1664,36 @@ bool FRpgPanelCommitTest::RunTest(const FString& Parameters)
 RPG_PANEL_TEST(FRpgPanelAttackTest, "AttackArmsThenClickSwings")
 bool FRpgPanelAttackTest::RunTest(const FString& Parameters)
 {
-    auto* Play = NewObject<URpgPlay>();
+    auto* World = UWorld::CreateWorld(EWorldType::Game,false);
+    auto* Board = World->SpawnActor<ARpgBoard>();
+    auto* Play = URpgPlay::Create(Board, Board, {}, {}, {});
     Play->bReady = true;
     const FString Member = TEXT("pedlar");
+    Board->PlaceFigure(Member,ERpgSide::Npc,{1,0});
+    Board->PlaceFigure(TEXT("far"),ERpgSide::Npc,{2,0});
     Play->State = MakeShared<URpgPlay::FState, ESPMode::ThreadSafe>(FRpgTarget{});
     Play->State->Afforded_ = {1, {{"a", 1, 0, true, {}}}};
+    auto& Attack = Play->State->Afforded_.declarations[0];
+    Attack.targets = {{"pedlar",{},true},{"far","Out of reach",false}};
+    Attack.details.emplace_back("Reach","5 ft");
+    rpgwire::ActionEffect effect; effect.id="e"; effect.name="Sneak Attack"; effect.state=3;
+    Attack.effects.push_back(effect); Attack.targets[0].answers.push_back({"e","Another enemy is beside the target","+1d6 damage",1});
     int32 Swings = 0;
-    Play->TestAct = [&](const URpgPlay::FAct& Sent) { if (Sent.Verb == 1 && Sent.Member == Member) ++Swings; };
+    Play->TestAct = [&](const URpgPlay::FAct& Sent) { if (Sent.Verb == 1 && Sent.Member == Member && Sent.Selector == "a") ++Swings; };
     Play->PressVerb(1);
     TestEqual(TEXT("arm attack without swinging"), Play->ArmedVerb, 1);
+    TestEqual(TEXT("both drawn candidates are inspectable"),Play->BuildPanel().TargetRows.Num(),2);
+    Play->FocusTarget(Member);
+    TestTrue(TEXT("current target's bonus and base reach shown"),Play->BuildPanel().Preview.Contains(TEXT("+1d6 damage")) && Play->BuildPanel().Preview.Contains(TEXT("5 ft")));
+    Play->FocusTarget(TEXT("far"));
+    TestTrue(TEXT("refusal replaces bonus"),Play->BuildPanel().Preview.Contains(TEXT("Out of reach")) && !Play->BuildPanel().Preview.Contains(TEXT("+1d6 damage")));
+    Play->SelectTarget(Member,TEXT("stale-weapon"));
+    Play->ClickFigure(TEXT("far")); TestEqual(TEXT("refused click remains armed"),Play->ArmedVerb,1);
     TestEqual(TEXT("not sent before target"), Swings, 0);
     Play->ClickFigure(Member);
     TestEqual(TEXT("dispatched exactly one Attack for the target"), Swings, 1);
     TestEqual(TEXT("selection consumed"), Play->ArmedVerb, 0);
+    World->DestroyWorld(false);
     return !HasAnyErrors();
 }
 

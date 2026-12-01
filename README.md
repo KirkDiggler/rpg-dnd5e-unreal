@@ -62,8 +62,12 @@ not replay old attacks as new rolls. This does not synchronize witnesses’ dice
 | D | 7,500 cm | −72° | 42° |
 
 The bottom bar shows the clock, who acts, and figure standing on the left,
-verbs in the centre, and the commit button on the right. **Attack** arms a
-figure selection; Esc or right click cancels it. The commit slot is **Wait**
+verbs in the centre, and the commit button on the right. Choose a weapon
+(e.g. **Longsword**) to inspect targets. Point at a figure or its name: the
+gold ring and preview follow the same person. The card shows base facts,
+your effects and disclosed target effects. An out-of-reach target can still
+be inspected. Hovering never swings; click an available target to attack.
+Esc or right click cancels targeting. The commit slot is **Wait**
 in free roam and **End Turn** in a fight. Neither is bound to a key.
 
 Choose **Say** to ring the visible figures this seat can speak to in cyan.

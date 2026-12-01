@@ -127,12 +127,12 @@ namespace
         }
         return Shape;
     }
-    FShape SpeechRingShape(bool Bright)
+    FShape TargetRingShape(bool Bright)
     {
         FShape Shape;
         constexpr int32 Segments = 40;
-        const double Outer = RpgLook::kSpeechRingRadius;
-        const double Inner = Outer - (Bright ? RpgLook::kSpeechRingFocusWidth : RpgLook::kSpeechRingWidth);
+        const double Outer = RpgLook::kTargetRingRadius;
+        const double Inner = Outer - (Bright ? RpgLook::kTargetRingFocusWidth : RpgLook::kTargetRingWidth);
         for (int32 I = 0; I < Segments; ++I)
         {
             const double Angle = 2. * PI * I / Segments;
@@ -442,9 +442,9 @@ void ARpgBoard::RemoveFigure(const FString& Member)
     AActor* Figure = Figures.FindRef(Member);
     if (IsValid(Figure)) Figure->Destroy();
     Figures.Remove(Member);
-    if (auto* Ring = SpeechRings.FindRef(Member).Get()) Ring->Destroy();
-    SpeechRings.Remove(Member);
-    if (BrightSpeechRing == Member) BrightSpeechRing.Reset();
+    if (auto* Ring = TargetRings.FindRef(Member).Get()) Ring->Destroy();
+    TargetRings.Remove(Member);
+    if (BrightTargetRing == Member) BrightTargetRing.Reset();
     NativeFigures.Remove(Member);
     NativeClasses.Remove(Member);
     Sides.Remove(Member);
@@ -552,9 +552,9 @@ void ARpgBoard::MoveMarkerTo(const FString& Whose)
     }
     UpdateMarker();
 }
-void ARpgBoard::SetSpeechRings(const TArray<FString>& Members, const FString& Bright)
+void ARpgBoard::SetTargetRings(const TArray<FString>& Members, const FString& Bright)
 {
-    for (auto It = SpeechRings.CreateIterator(); It; ++It)
+    for (auto It = TargetRings.CreateIterator(); It; ++It)
         if (!Members.Contains(It.Key()) || !HasFigure(It.Key()))
         {
             if (IsValid(It.Value())) It.Value()->Destroy();
@@ -563,29 +563,29 @@ void ARpgBoard::SetSpeechRings(const TArray<FString>& Members, const FString& Br
     for (const auto& Member : Members)
     {
         if (!HasFigure(Member)) continue;
-        AActor* Ring = SpeechRings.FindRef(Member);
+        AActor* Ring = TargetRings.FindRef(Member);
         const bool IsBright = Member == Bright;
-        if (IsValid(Ring) && IsBright == (Member == BrightSpeechRing)) continue;
+        if (IsValid(Ring) && IsBright == (Member == BrightTargetRing)) continue;
         if (!IsValid(Ring))
         {
             Ring = SpawnShape(GetWorld(), FVector::ZeroVector);
             if (!Ring) continue;
             Ring->SetActorEnableCollision(false);
-            SpeechRings.Add(Member, Ring);
+            TargetRings.Add(Member, Ring);
         }
-        ApplyShape(*Ring, SpeechRingShape(IsBright), IsBright ? RpgLook::kSpeechRingFocus : RpgLook::kSpeechRing, false);
+        ApplyShape(*Ring, TargetRingShape(IsBright), IsBright ? RpgLook::kTargetRingFocus : RpgLook::kTargetRing, false);
     }
-    BrightSpeechRing = SpeechRings.Contains(Bright) ? Bright : FString();
-    PositionSpeechRings();
+    BrightTargetRing = TargetRings.Contains(Bright) ? Bright : FString();
+    PositionTargetRings();
 }
 
-void ARpgBoard::PositionSpeechRings()
+void ARpgBoard::PositionTargetRings()
 {
-    for (const auto& Pair : SpeechRings)
+    for (const auto& Pair : TargetRings)
         if (auto* Figure = Figures.FindRef(Pair.Key).Get(); IsValid(Figure) && IsValid(Pair.Value))
         {
             FVector AtFigure = Figure->GetActorLocation(); // animated body, never its queued destination
-            AtFigure.Z = RpgLook::kSpeechRingHeight;
+            AtFigure.Z = RpgLook::kTargetRingHeight;
             Pair.Value->SetActorLocation(AtFigure);
         }
 }
@@ -701,7 +701,7 @@ void ARpgBoard::Tick(float DeltaSeconds)
         Waiting.RemoveAt(Index);
     }
     UpdateMarker();
-    PositionSpeechRings();
+    PositionTargetRings();
     TickCamera(DeltaSeconds);
 }
 
@@ -740,7 +740,7 @@ ACameraActor* ARpgBoard::Camera() const { return ViewCamera; }
 
 void ARpgBoard::Clear()
 {
-    SetSpeechRings({}, {});
+    SetTargetRings({}, {});
     Landings.Reset(); WalkQueued = WalkLanded = 0;
     Waiting.Reset();
     Playing.Reset();

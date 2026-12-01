@@ -109,6 +109,16 @@ void ARpgPlayerController::PlayerTick(float DeltaSeconds)
 {
     Super::PlayerTick(DeltaSeconds);
     if (!IsValid(Play) || !PlayerInput) return;
+    const auto* Hud = Cast<ARpgHud>(GetHUD());
+    if (Play->BrowsingTargets() && IsValid(Board) && FSlateApplication::IsInitialized() &&
+        !(Hud && Hud->PointerIsOverPanel(FSlateApplication::Get().GetCursorPos())))
+    {
+        FVector Origin, Direction; FString Member;
+        if (DeprojectMousePositionToWorld(Origin, Direction)) Board->FigureUnder(Origin, Direction, Member);
+        if (!LastBoardHover || LastBoardHover.GetValue() != Member) Play->FocusTarget(Member);
+        LastBoardHover = Member;
+    }
+    else LastBoardHover.Reset();
     RotateInput(float(bEHeld) - float(bQHeld), DeltaSeconds);
     float Dx = 0.f, Dy = 0.f;
     GetInputMouseDelta(Dx, Dy);

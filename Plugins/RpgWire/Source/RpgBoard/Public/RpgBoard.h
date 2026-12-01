@@ -59,11 +59,11 @@ public:
 
 private:
     friend class URpgPlay;
-    friend class FSpeechRingsTest;
-    UPROPERTY() TMap<FString, TObjectPtr<AActor>> SpeechRings;
-    FString BrightSpeechRing;
-    void SetSpeechRings(const TArray<FString>& Members, const FString& Bright);
-    void PositionSpeechRings();
+    friend class FTargetRingsTest;
+    UPROPERTY() TMap<FString, TObjectPtr<AActor>> TargetRings;
+    FString BrightTargetRing;
+    void SetTargetRings(const TArray<FString>& Members, const FString& Bright);
+    void PositionTargetRings();
     friend class FRpgNativeDownedTest;
     friend class FOneRollRevealTest;
     friend class FRpgPatrolLandingTest;

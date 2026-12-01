@@ -110,12 +110,12 @@ void ARpgHud::ShowRestart(const FRpgPanelModel& Model)
     }
 }
 
-void ARpgHud::MarkSpeechRow(FString Member, bool Keyboard, bool Entering)
+void ARpgHud::MarkTargetRow(FString Member, bool Keyboard, bool Entering)
 {
     FString& Current = Keyboard ? KeySpeaker : HoverSpeaker;
     if (!Entering && Current != Member) return;
     Current = Entering ? Member : FString();
-    if (Play.IsValid()) Play->PreviewSpeechTarget(Entering ? Member : (Keyboard ? HoverSpeaker : KeySpeaker));
+    if (Play.IsValid()) Play->FocusTarget(Entering ? Member : (Keyboard ? HoverSpeaker : KeySpeaker));
 }
 
 void ARpgHud::RebuildWidgets(const FRpgPanelModel& Model)
@@ -147,6 +147,18 @@ void ARpgHud::RebuildWidgets(const FRpgPanelModel& Model)
     const float Scale = FMath::Max(RpgLook::kHudMinScale, FSlateApplication::Get().GetApplicationScale());
     FSlateFontInfo Font = FCoreStyle::Get().GetWidgetStyle<FTextBlockStyle>("NormalText").Font;
     Font.Size *= Scale;
+    FVector2D Size(0,0);
+    if (GEngine && GEngine->GameViewport) GEngine->GameViewport->GetViewportSize(Size);
+    const float TargetScale = FMath::Clamp(float(FMath::Min(Size.X,Size.Y))/RpgLook::kTargetReferenceHeight,1.f,RpgLook::kTargetMaxScale);
+    auto TargetFont = Font; TargetFont.Size = FMath::RoundToInt(RpgLook::kTargetFont * TargetScale);
+    if (!PreviewBox)
+        Root->AddSlot().HAlign(HAlign_Right).VAlign(VAlign_Center).Padding(12.f)
+        [SAssignNew(PreviewBox,SBox)[SNew(SBorder).BorderImage(&PanelBrush).Padding(12.f)
+            [SNew(SScrollBox) + SScrollBox::Slot()[SAssignNew(PreviewText,STextBlock).AutoWrapText(true)]]]];
+    PreviewBox->SetWidthOverride(RpgLook::kPreviewWidth * TargetScale);
+    PreviewBox->SetMaxDesiredHeight(RpgLook::kPreviewHeight * TargetScale);
+    PreviewBox->SetVisibility(Model.Preview.IsEmpty() ? EVisibility::Collapsed : EVisibility::Visible);
+    PreviewText->SetFont(TargetFont); PreviewText->SetText(FText::FromString(Model.Preview));
     UE_LOG(LogRpgPlay, Display, TEXT("PANEL scale=%.2f"), Scale);
     if (!HistoryView) Root->AddSlot().HAlign(HAlign_Left).VAlign(VAlign_Top).Padding(18,70,18,0)
         [SAssignNew(HistoryView, SRpgHistoryView, GetOwningPlayerController())];
@@ -161,32 +173,34 @@ void ARpgHud::RebuildWidgets(const FRpgPanelModel& Model)
     for (FString& Member : Members) Member += Model.Standing.FindRef(Member) == 2 ? TEXT(": downed") : TEXT(": up");
     const FString Standing = FString::Join(Members, TEXT(" · "));
     if (Bar && CachedVerbs == Model.Verbs && CachedChoices == Model.Choices && CachedStatus == Status && CachedStanding == Standing &&
-        CachedSpeechTargets == Model.SpeechTargets && CachedSpeaker == Model.SelectedSpeaker) return;
-    CachedSpeechTargets = Model.SpeechTargets; CachedSpeaker = Model.SelectedSpeaker;
+        CachedTargetRows == Model.TargetRows && CachedSpeaker == Model.SelectedSpeaker && CachedSelector == Model.TargetSelector && CachedScale == TargetScale) return;
+    CachedScale = TargetScale; CachedSelector = Model.TargetSelector;
+    CachedTargetRows = Model.TargetRows; CachedSpeaker = Model.SelectedSpeaker;
     CachedVerbs = Model.Verbs; CachedChoices = Model.Choices; CachedStatus = Status; CachedStanding = Standing;
     Rows->ClearChildren(); Buttons.Reset();
     HoverSpeaker.Reset(); KeySpeaker.Reset();
-    if (Model.SelectedSpeaker.IsEmpty() && !Model.SpeechTargets.IsEmpty())
+    if (Model.SelectedSpeaker.IsEmpty() && !Model.TargetRows.IsEmpty())
     {
         TSharedPtr<SScrollBox> Targets;
-        Rows->AddSlot().AutoHeight().HAlign(HAlign_Center)[SNew(SBox).WidthOverride(RpgLook::kCueWidth).MaxDesiredHeight(RpgLook::kSpeechMenuHeight)[SAssignNew(Targets,SScrollBox)]];
-        for (const auto& Row : Model.SpeechTargets)
+        Rows->AddSlot().AutoHeight().HAlign(HAlign_Center)[SNew(SBox).WidthOverride(RpgLook::kCueWidth * TargetScale).MaxDesiredHeight(RpgLook::kSpeechMenuHeight * TargetScale)[SAssignNew(Targets,SScrollBox)]];
+        for (const auto& Row : Model.TargetRows)
         {
             const FString Id = Row.Member;
             const auto Button = SNew(SButton).ContentPadding(FMargin(RpgLook::kHudButtonPaddingX,RpgLook::kHudButtonPaddingY))
-                .OnHovered_UObject(this,&ARpgHud::MarkSpeechRow,Id,false,true)
-                .OnUnhovered_UObject(this,&ARpgHud::MarkSpeechRow,Id,false,false)
-                .OnClicked_Lambda([Weak=Play,Id]{ if (auto* P=Weak.Get()) P->SelectSpeechTarget(Id); return FReply::Handled(); })
-                [SNew(STextBlock).Font(Font).Text(FText::FromString(Row.Label))];
-            Button->SetOnFocusReceived(FSimpleDelegate::CreateUObject(this,&ARpgHud::MarkSpeechRow,Id,true,true));
-            Button->SetOnFocusLost(FSimpleDelegate::CreateUObject(this,&ARpgHud::MarkSpeechRow,Id,true,false));
+                .OnHovered_UObject(this,&ARpgHud::MarkTargetRow,Id,false,true)
+                .OnUnhovered_UObject(this,&ARpgHud::MarkTargetRow,Id,false,false)
+                .OnClicked_Lambda([Weak=Play,Id,Selector=Model.TargetSelector]{ if (auto* P=Weak.Get()) P->SelectTarget(Id,Selector); return FReply::Handled(); })
+                [SNew(STextBlock).Font(TargetFont).AutoWrapText(true).Text(FText::FromString(Row.bAvailable ? Row.Label : Row.Label + TEXT(" · unavailable")))];
+            Button->SetOnFocusReceived(FSimpleDelegate::CreateUObject(this,&ARpgHud::MarkTargetRow,Id,true,true));
+            Button->SetOnFocusLost(FSimpleDelegate::CreateUObject(this,&ARpgHud::MarkTargetRow,Id,true,false));
             Targets->AddSlot()[Button];
-            Buttons.Emplace(TEXT("Say target ") + Id, Button);
+            Buttons.Emplace((Model.TargetSelector.IsEmpty() ? FString(TEXT("Say target ")) : FString(TEXT("Attack target "))) + Id, Button);
         }
     }
     for (const auto& Choice : Model.Choices)
-        Rows->AddSlot().AutoHeight()[SNew(SButton).IsEnabled(Choice.bEnabled).Text(FText::FromString(Choice.bEnabled ? Choice.Label : Choice.Label + TEXT(" · waiting on a roll")))
-            .OnClicked_Lambda([Weak=Play, Choice]{ if (auto* Target = Weak.Get()) Target->ChooseLine(Choice); return FReply::Handled(); })];
+        Rows->AddSlot().AutoHeight()[SNew(SButton).IsEnabled(Choice.bEnabled).ContentPadding(FMargin(RpgLook::kHudButtonPaddingX,RpgLook::kHudButtonPaddingY))
+            .OnClicked_Lambda([Weak=Play, Choice]{ if (auto* Target = Weak.Get()) Target->ChooseLine(Choice); return FReply::Handled(); })
+            [SNew(STextBlock).Font(TargetFont).AutoWrapText(true).Text(FText::FromString(Choice.bEnabled ? Choice.Label : Choice.Label + TEXT(" · waiting on a roll")))]];
     Rows->AddSlot().AutoHeight()[SAssignNew(Bar, SHorizontalBox)];
     Bar->AddSlot().FillWidth(1.f).VAlign(VAlign_Center).Padding(0.f, 0.f, 8.f, 0.f)
     [
@@ -203,9 +217,9 @@ void ARpgHud::RebuildWidgets(const FRpgPanelModel& Model)
     {
         const auto Button = SNew(SButton).ButtonStyle(&VerbStyle()).IsEnabled(Verb.bEnabled).IsFocusable(false)
             .ToolTipText(FText::FromString(Verb.Reason)).ContentPadding(FMargin(RpgLook::kHudButtonPaddingX * Scale, RpgLook::kHudButtonPaddingY * Scale))
-            .OnClicked_Lambda([Weak = Play, Id = Verb.Verb]
+            .OnClicked_Lambda([Weak = Play, Id = Verb.Verb, Selector = Verb.Selector]
             {
-                if (auto* Target = Weak.Get()) Target->PressVerb(Id);
+                if (auto* Target = Weak.Get()) Target->PressVerb(Id,Selector);
                 return FReply::Handled();
             })
             [SNew(STextBlock).Font(Font).Text(FText::FromString(Verb.Label)).ColorAndOpacity(FLinearColor::White)];
@@ -225,7 +239,7 @@ bool ARpgHud::PointerIsOverPanel(const FVector2D& ScreenPos) const
         const FBox2D Area = PanelArea(Widget);
         return Area.bIsValid && Area.IsInsideOrOn(ScreenPos);
     };
-    return Root && ((Bar && Contains(*Bar)) || (HistoryView && Contains(*HistoryView)) || (Rows && Contains(*Rows)));
+    return Root && ((PreviewBox && PreviewBox->GetVisibility().IsVisible() && Contains(*PreviewBox)) || (Bar && Contains(*Bar)) || (HistoryView && Contains(*HistoryView)) || (Rows && Contains(*Rows)));
 }
 
 void ARpgHud::LogPanelRects() const
@@ -336,7 +350,7 @@ void ARpgHud::EndPlay(const EEndPlayReason::Type Reason)
     if (Root && GEngine && GEngine->GameViewport) GEngine->GameViewport->RemoveViewportWidgetContent(Root.ToSharedRef());
     ClearLobby();
     Root.Reset();
-    Rows.Reset();
+    Rows.Reset(); PreviewBox.Reset(); PreviewText.Reset();
     HistoryView.Reset();
     Bar.Reset();
     Buttons.Reset();

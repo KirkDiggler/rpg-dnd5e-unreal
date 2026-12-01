@@ -24,6 +24,7 @@ Member::Kind ReadKind(v1::MemberKind kind)
 Declaration ReadDeclaration(const v1::Declaration& wire)
 {
     Declaration row{wire.id(), int(wire.verb()), int(wire.slot()), wire.available(), wire.why().text(), v1::Verb_Name(wire.verb())};
+    row.attackName = wire.attack().name();
     row.description = wire.information().description();
     for (const auto& fact : wire.information().details()) row.details.emplace_back(fact.label(), fact.value());
     const auto answer = [](const auto& e) { return EffectAnswer{e.id(), e.reason(), e.benefit(), int(e.state())}; };

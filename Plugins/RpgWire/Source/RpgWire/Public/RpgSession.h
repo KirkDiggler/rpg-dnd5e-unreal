@@ -73,6 +73,7 @@ struct Declaration
     std::vector<std::pair<std::string,std::string>> details;
     std::vector<ActionEffect> effects;
     std::vector<TargetOffer> targets;
+    std::string attackName;
 
     FocusedEffects Focus(const std::string& member) const
     {
