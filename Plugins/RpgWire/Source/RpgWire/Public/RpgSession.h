@@ -45,6 +45,21 @@ struct SpeechLine
     bool pending = false; // visible, but waiting for another roll
 };
 
+struct EffectAnswer { std::string id, reason, benefit; int state = 0; };
+struct ActionEffect : EffectAnswer { std::string ref, name, description, source; int participation = 0; };
+struct TargetOffer
+{
+    std::string member, why;
+    bool available = false;
+    std::vector<EffectAnswer> answers;
+    std::vector<ActionEffect> held;
+};
+struct FocusedEffects
+{
+    std::vector<ActionEffect> actor, held;
+    std::optional<bool> candidateAvailable;
+    std::string why;
+};
 struct Declaration
 {
     std::string id;       // the selector a verb carries; empty when unavailable
@@ -54,6 +69,26 @@ struct Declaration
     std::string why;      // the engine's words when it is not
     std::string verb_name; // generated enum name, for diagnostic display
     std::vector<SpeechLine> lines;
+    std::string description;
+    std::vector<std::pair<std::string,std::string>> details;
+    std::vector<ActionEffect> effects;
+    std::vector<TargetOffer> targets;
+
+    FocusedEffects Focus(const std::string& member) const
+    {
+        FocusedEffects result{effects};
+        for (const auto& target : targets) if (target.member == member)
+        {
+            result.candidateAvailable = target.available;
+            result.why = target.why;
+            result.held = target.held;
+            for (auto& effect : result.actor)
+                for (const auto& answer : target.answers) if (answer.id == effect.id)
+                    static_cast<EffectAnswer&>(effect) = answer;
+            break;
+        }
+        return result;
+    }
 };
 
 /// What Afford said: which kind of time the member is in, and what it may do.
