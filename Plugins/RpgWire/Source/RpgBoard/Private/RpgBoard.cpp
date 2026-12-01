@@ -608,7 +608,14 @@ void ARpgBoard::BuildGround()
         UE_LOG(LogRpgPlay, Display, TEXT("GROUND ok"));
     }
 }
-void ARpgBoard::BuildWalls(const TArray<FRpgWall>& InWalls)
+void ARpgBoard::QueueWalls(TArray<FRpgWall> Layout)
+{
+    // A game-thread RPC completion may be pumped inside a Mass editor tick.
+    // Only carry the latest snapshot across that boundary, never actor work.
+    PendingWalls.Emplace(MoveTemp(Layout));
+}
+
+void ARpgBoard::ApplyWalls(const TArray<FRpgWall>& InWalls)
 {
     for (const auto& Wall : Walls) if (IsValid(Wall.Get())) Wall->Destroy();
     Walls.Reset();
@@ -662,6 +669,12 @@ void ARpgBoard::BeginMotion(const FMotionStep& Step)
 void ARpgBoard::Tick(float DeltaSeconds)
 {
     Super::Tick(DeltaSeconds);
+    if (PendingWalls.IsSet())
+    {
+        auto Layout = MoveTemp(PendingWalls.GetValue());
+        PendingWalls.Reset();
+        ApplyWalls(Layout);
+    }
     for (auto It = Playing.CreateIterator(); It; ++It)
     {
         FMotion& Motion = It.Value();
@@ -740,6 +753,7 @@ ACameraActor* ARpgBoard::Camera() const { return ViewCamera; }
 
 void ARpgBoard::Clear()
 {
+    PendingWalls.Reset();
     SetTargetRings({}, {});
     Landings.Reset(); WalkQueued = WalkLanded = 0;
     Waiting.Reset();

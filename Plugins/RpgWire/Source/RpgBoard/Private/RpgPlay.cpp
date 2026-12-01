@@ -451,7 +451,7 @@ void URpgPlay::TryReady()
     const FString Seat = Read(State->Options.member);
     if (!Board->CellOf(Seat)) return;
     Board->BuildFloor(State->KnownCells, State->Start);
-    Board->BuildWalls(State->Walls);
+    Board->QueueWalls(State->Walls);
     Board->BuildGround();
     for (const auto& Member : State->Roster)
     {
@@ -636,7 +636,7 @@ void URpgPlay::RefreshLayout(const FLayoutFrame& Frame)
     // The opening atlas seeds the floor. A refresh is a latest-state read,
     // never a source of new floor while this seat is playing its story.
     UE_LOG(LogRpgPlay, Display, TEXT("ATLAS cells=%d placed=%d"), Frame.Cells.Num(), Frame.Placed);
-    Board->BuildWalls(Frame.Walls);
+    Board->QueueWalls(Frame.Walls);
 }
 
 uint64 URpgPlay::BeginRoll(const FString& Target)
