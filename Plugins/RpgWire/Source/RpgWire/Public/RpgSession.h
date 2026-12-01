@@ -141,6 +141,14 @@ struct StoryCheck
     std::vector<std::pair<std::string, int>> modifiers;
 };
 
+struct FloorDiscovery
+{
+    std::string observer;
+    std::vector<std::string> via;
+    std::vector<Cell> cells;
+    bool IsOwn(const std::string& seat) const { return !seat.empty() && observer == seat && via.empty(); }
+};
+
 // One act addressed to the seated reader. Names come only from its roster.
 struct Act
 {
@@ -155,6 +163,7 @@ struct Act
     std::string subject, subject_name, target, target_name;
     std::string words, roll_line, text;
     std::optional<StoryCheck> check;
+    std::optional<FloorDiscovery> floor;
     int kind = 0; // generated oneof case, for diagnostics
     Kind display = Kind::Other;
     std::string speech_verb;

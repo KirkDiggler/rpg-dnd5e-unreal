@@ -23,6 +23,12 @@ moves only as the record says.
 
 The game mode joins an existing session. It uses native figures when their
 references resolve in the mounted store, and stand-in shapes otherwise.
+The opening atlas draws the floor this character already knows. New floor
+comes from the character’s own story observations, not later atlas snapshots.
+The board matches each observation’s ordering key to a completed player step:
+if the story arrives first it waits; if the step has landed it can draw now.
+Seeing a friend’s discovery through sharing does not enlarge the character’s map.
+
 A lost figure leaves a translucent shadow at the position the seat observed,
 not at the end of its unseen patrol. Seeing it elsewhere replaces the shadow;
 seeing its old spot empty removes the shadow without placing a live figure.

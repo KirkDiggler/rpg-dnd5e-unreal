@@ -96,6 +96,26 @@ void ReadAct(const v2::Act& wire, Act& out, const std::vector<Member>& roster)
     out.kind = static_cast<int>(wire.body_case());
     switch (wire.body_case())
     {
+        case v2::Act::kPerception:
+        {
+            const auto& p = wire.perception();
+            const bool learned = p.sense() == v2::SENSE_CELLS && p.has_cells();
+            const bool revealed = p.sense() == v2::SENSE_REVEAL && p.has_revealed();
+            if (!learned && !revealed) break;
+            auto& floor = out.floor.emplace();
+            floor.observer = p.observer().id();
+            for (const auto& source : wire.perceived().via()) floor.via.push_back(source.id());
+            auto add = [&floor](const auto& positions) {
+                for (const auto& cell : positions) floor.cells.emplace_back(static_cast<int>(cell.x()), static_cast<int>(cell.y()));
+            };
+            if (learned)
+            {
+                for (const auto& region : p.cells().regions()) add(region.cells());
+                add(p.cells().scenery());
+            }
+            else add(p.revealed().cells());
+            break;
+        }
         case v2::Act::kWalk:
             out.display = Act::Kind::Walk;
             out.subject = wire.walk().mover().id();

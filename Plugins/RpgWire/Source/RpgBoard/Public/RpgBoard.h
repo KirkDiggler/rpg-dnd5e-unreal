@@ -61,6 +61,7 @@ private:
     friend class URpgPlay;
     friend class FRpgNativeDownedTest;
     friend class FRpgPatrolLandingTest;
+    friend class FRpgFloorLandingsTest;
     TSharedPtr<const FRpgManifest> Manifest;
     void PlaceFigure(const FString& Member, ERpgSide Side, const FIntPoint& Cell, const rpgwire::Member* Identity);
     AActor* SpawnNative(UClass* Class, const FVector& Location) const;
