@@ -516,6 +516,7 @@ bool Session::View(const std::string& session, const std::string& member, std::v
     out->clear();
     for (const auto& wire : response.sightings())
     {
+        if (wire.channel() != "sight") continue; // another channel cannot withdraw a sight placement
         Sighting value;
         ReadSighting(wire, value);
         out->push_back(value);

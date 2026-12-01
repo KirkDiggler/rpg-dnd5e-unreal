@@ -148,6 +148,11 @@ namespace
     }
 }
 
+struct URpgPlay::FViewFrame
+{
+    std::vector<rpgwire::Sighting> Rows;
+};
+
 struct URpgPlay::FState
 {
     explicit FState(const FRpgTarget& Target)
@@ -164,13 +169,17 @@ struct URpgPlay::FState
     FRoster Roster;
     rpgwire::RestartTicket Restart;
     std::vector<rpgwire::Member> Identities;
-    TArray<FString> PendingJoins;
+    TMap<FString, rpgwire::Sighting> Observed;
+    TSet<FString> LostOnWire;
+    TMap<FString, uint64> LossVersion, ShownVersion;
+    uint64 NextViewVersion = 0;
+    TOptional<uint64> SightBoundary;
+    FString RecordCursor, AwaitRecord;
     TArray<FRpgWall> Walls;
     TMap<FString, TPair<FString, bool>> Words;
     TMap<FString, int32> Standing;
     bool bViewBusy = false;
     bool bViewPending = false;
-    TArray<TPair<TArray<FString>, TArray<FString>>> OpeningSight;
     bool bReadRoster = false;
     bool bReadAtlas = false;
     bool bRefreshing = false;
@@ -256,9 +265,18 @@ void URpgPlay::Join(const FRpgTarget& Target)
             [Weak](const rpgwire::RecordBeat& Beat)
             {
                 AsyncTask(ENamedThreads::GameThread, [Weak, Name = Read(Beat.beat), Fields = Read(Beat.fields_json),
-                    CausedBy = Read(Beat.act)]
+                    CausedBy = Read(Beat.act), Id = Beat.item == rpgwire::RecordBeat::Item::kEvent ? Read(Beat.id) : FString()]
                 {
-                    if (URpgPlay* Play = Weak.Get()) Play->AcceptBeat(Name, Fields, CausedBy);
+                    if (URpgPlay* Play = Weak.Get(); Play && Play->State && !Play->bLeaving)
+                    {
+                        if (!Id.IsEmpty()) Play->State->RecordCursor = Id;
+                        Play->AcceptBeat(Name, Fields, CausedBy);
+                        if (!Play->State->AwaitRecord.IsEmpty() && Id >= Play->State->AwaitRecord)
+                        {
+                            Play->State->AwaitRecord.Reset();
+                            Play->RefreshView();
+                        }
+                    }
                 });
             },
             [Weak](const rpgwire::StreamEnd& End)
@@ -402,25 +420,22 @@ void URpgPlay::FailJoin(const FString& Why)
 void URpgPlay::TryReady()
 {
     if (!bJoining || !bJoined || !IsValid(Board)) return;
-    for (const auto& Member : State->Roster)
-    {
-        if (!Board->CellOf(Member.Key)) return;
-    }
+    const FString Seat = Read(State->Options.member);
+    if (!Board->CellOf(Seat)) return;
     Board->BuildFloor(State->KnownCells, State->Start);
     Board->BuildWalls(State->Walls);
     Board->BuildGround();
     for (const auto& Member : State->Roster)
     {
-        Board->PlaceFigure(Member.Key, Member.Value, *Board->CellOf(Member.Key), FindIdentity(State->Identities, Member.Key));
-        ApplyCachedWord(Member.Key);
+        // A roster entry may only be remembered. Non-self figures are admitted
+        // by this seat's view, not by a joined_at from the opening record.
+        if (Member.Key == Seat) Board->PlaceFigure(Seat, Member.Value, *Board->CellOf(Seat), FindIdentity(State->Identities, Seat));
     }
     Board->SetFocus(Read(State->Options.member));
     SetActingFromTurn();
     Board->MoveMarkerTo(TurnMember);
     bJoining = false;
     bReady = true;
-    for (const auto& Delta : State->OpeningSight) ApplySight(Delta.Key, Delta.Value);
-    State->OpeningSight.Reset();
     RefreshView();
     RefreshBoard();
     ReportAfford(State->Afforded_);
@@ -449,7 +464,6 @@ void URpgPlay::AcceptBeat(const FString& Beat, const FString& Fields, const FStr
         if (ReadSighted(Fields, Read(State->Options.member), Gained, Lost))
         {
             if (bReady) ApplySight(Gained, Lost);
-            else State->OpeningSight.Emplace(MoveTemp(Gained), MoveTemp(Lost));
         }
     }
     if (Beat == TEXT("cells_revealed"))
@@ -462,7 +476,7 @@ void URpgPlay::AcceptBeat(const FString& Beat, const FString& Fields, const FStr
     PlanMotion(Beat, Fields, Board->Cells, Steps);
     Steps.RemoveAll([this](const FMotionStep& Step)
     {
-        return Step.kind != FMotionStep::Kind::Turn && !Board->HasFigure(Step.member);
+        return Step.kind != FMotionStep::Kind::Turn && (!Board->HasFigure(Step.member) || State->LostOnWire.Contains(Step.member));
     });
     for (const FMotionStep& Step : Steps)
     {
@@ -484,7 +498,24 @@ void URpgPlay::AcceptBeat(const FString& Beat, const FString& Fields, const FStr
     }
     if (bReady)
     {
-        Board->Enqueue(Steps);
+        // A patrol beat may already be in the record while this observer is
+        // still walking into (or out of) sight. A loss cancels that motion,
+        // even if a later gain is delivered in the same burst.
+        for (const auto& Step : Steps)
+        {
+            if (Step.kind != FMotionStep::Kind::Walk || Step.member == Read(State->Options.member))
+            {
+                Board->Enqueue({Step});
+                continue;
+            }
+            const TWeakObjectPtr<URpgPlay> Weak(this);
+            Board->AtLanding(Board->WalkQueued, [Weak, Step, Version = State->LossVersion.FindRef(Step.member)] {
+                auto* Play = Weak.Get();
+                if (Play && !Play->bLeaving && Play->Board->HasFigure(Step.member) &&
+                    Play->State->LossVersion.FindRef(Step.member) == Version && !Play->State->LostOnWire.Contains(Step.member))
+                    Play->Board->Enqueue({Step});
+            });
+        }
         RefreshBoard();
         PublishStatus();
     }
@@ -493,20 +524,32 @@ void URpgPlay::AcceptBeat(const FString& Beat, const FString& Fields, const FStr
 
 void URpgPlay::ApplySight(const TArray<FString>& Gained, const TArray<FString>& Lost)
 {
+    State->SightBoundary = Board->WalkQueued;
     for (const FString& Member : Lost)
     {
-        State->PendingJoins.Remove(Member);
-        if (!Board->HasFigure(Member)) continue;
-        Board->ShadowFigure(Member);
-        UE_LOG(LogRpgPlay, Display, TEXT("LOST %s"), *Member);
+        ++State->LossVersion.FindOrAdd(Member);
+        State->LostOnWire.Add(Member);
+        Board->StopMotion(Member);
+        const TWeakObjectPtr<URpgPlay> Weak(this);
+        Board->AtLanding(Board->WalkQueued, [Weak, Member] {
+            auto* Play = Weak.Get();
+            if (!Play || Play->bLeaving) return;
+            if (auto* Seen = Play->State->Observed.Find(Member))
+            {
+                Seen->current_sight = false;
+                Play->ShowObservation(Member);
+            }
+            else Play->Board->RemoveFigure(Member); // no observed place to remember
+            UE_LOG(LogRpgPlay, Display, TEXT("LOST %s"), *Member);
+        });
     }
     for (const FString& Member : Gained)
     {
-        if (Board->HasFigure(Member)) continue;
-        State->PendingJoins.AddUnique(Member);
-        State->bReadRoster = true;
+        State->LostOnWire.Remove(Member);
+        if (!FindIdentity(State->Identities, Member)) State->bReadRoster = true;
     }
-    if (bReady && (!Gained.IsEmpty() || !Lost.IsEmpty())) RefreshView();
+    // A knowledge-only notification can withdraw placement without any regain.
+    if (bReady) RefreshView();
 }
 
 void URpgPlay::RefreshBoard()
@@ -537,28 +580,8 @@ void URpgPlay::RefreshBoard()
                 ReportRoster(Roster);
                 ReportFactions(Members);
                 Play->State->Identities = MoveTemp(Members);
-                bool Joined = false;
-                const FString Observer = Read(Play->State->Options.member);
                 for (const auto& Member : Roster)
-                {
-                    Play->Board->SetFigureSide(Member.Key, Member.Value);
-                    const FIntPoint* Cell = Play->Board->CellOf(Member.Key);
-                    if (!Cell || !Play->State->PendingJoins.Remove(Member.Key) || Play->Board->HasFigure(Member.Key)) continue;
-                    UE_LOG(LogRpgPlay, Display, TEXT("SIGHT observer=%s gained=%s"), *Observer, *Member.Key);
-                    Play->Board->PlaceFigure(Member.Key, Member.Value, *Cell, FindIdentity(Play->State->Identities, Member.Key));
-                    if (Play->Board->HasFigure(Member.Key))
-                    {
-                        UE_LOG(LogRpgPlay, Display, TEXT("JOINED %s %d %d"), *Member.Key, Cell->X, Cell->Y);
-                        Play->ApplyCachedWord(Member.Key);
-                        Joined = true;
-                    }
-                }
-                if (Joined && Play->OnFirstJoin)
-                {
-                    auto Callback = MoveTemp(Play->OnFirstJoin);
-                    Play->OnFirstJoin = nullptr;
-                    Callback();
-                }
+                    Play->ShowObservation(Member.Key); // only testimony already released to the board
             }
             if (GotAtlas)
             {
@@ -582,7 +605,7 @@ void URpgPlay::ApplyCachedWord(const FString& Member)
     if (const auto* Word = State->Words.Find(Member))
     {
         Board->SetFigureWord(Member, Word->Key);
-        Board->SetFigureDowned(Member, Word->Value);
+        if (State->Standing.Contains(Member)) Board->SetFigureDowned(Member, Word->Value);
     }
 }
 void URpgPlay::RefreshView()
@@ -592,32 +615,23 @@ void URpgPlay::RefreshView()
     State->bViewBusy = true;
     const auto Active = State;
     const TWeakObjectPtr<URpgPlay> Weak(this);
-    Async(EAsyncExecution::ThreadPool, [Weak, Active]
+    const uint64 Boundary = Board->WalkQueued;
+    const FString Cursor = Active->RecordCursor;
+    Async(EAsyncExecution::ThreadPool, [Weak, Active, Boundary, Cursor]
     {
         std::vector<rpgwire::Sighting> Sightings;
         std::string Error;
-        const bool Ok = Active->Session->View(Active->Options.session, Active->Options.member, &Sightings, &Error);
-        AsyncTask(ENamedThreads::GameThread, [Weak, Active, Ok, Sightings = MoveTemp(Sightings), Why = Read(Error)]
+        std::vector<rpgwire::RecordBeat> After;
+        // A latest-only read cannot be projected onto an earlier footstep. If
+        // the server has written past this cut, wait for delivery and read again.
+        const bool Ok = Active->Session->View(Active->Options.session, Active->Options.member, &Sightings, &Error)
+            && Active->Session->Record(Active->Options.session, Active->Options.member, Wire(Cursor), 1, &After, &Error);
+        const FString Ahead = After.empty() ? FString() : Read(After.front().id);
+        AsyncTask(ENamedThreads::GameThread, [Weak, Active, Ok, Ahead, Boundary, Sightings = MoveTemp(Sightings), Why = Read(Error)]() mutable
         {
             URpgPlay* Play = Weak.Get();
             if (!Play || Play->bLeaving || !IsValid(Play->Board)) return;
-            if (Ok)
-            {
-                Active->Words.Reset();
-                int32 Count = 0;
-                for (const auto& Sighting : Sightings)
-                {
-                    const FString Id = Read(Sighting.id), Word = Read(Sighting.stance);
-                    if (!Word.IsEmpty()) ++Count;
-                    Active->Words.Add(Id, TPair<FString, bool>(Word, Sighting.standing == 2));
-                    if (Sighting.standing && Sighting.has_position) Active->Standing.Add(Id, Sighting.standing);
-                    if (!Sighting.has_position) Active->Standing.Remove(Id);
-                    Play->ApplyCachedWord(Id);
-                    if (!Active->bViewPending) Play->ApplySightingPosition(Id, Sighting.has_position);
-                }
-                UE_LOG(LogRpgPlay, Display, TEXT("VIEW sightings=%d words=%d"), static_cast<int32>(Sightings.size()), Count);
-                Play->PublishStatus();
-            }
+            if (Ok) Play->AcceptViewRead(Ahead, Boundary, {MoveTemp(Sightings)});
             else { Play->LastWords = Why; Play->PublishStatus(); }
             Active->bViewBusy = false;
             if (Active->bViewPending) { Active->bViewPending = false; Play->RefreshView(); }
@@ -888,9 +902,94 @@ void URpgPlay::BeginDestroy()
     Super::BeginDestroy();
 }
 
-void URpgPlay::ApplySightingPosition(const FString& Member, bool bHasPosition)
+void URpgPlay::AcceptViewRead(const FString& Ahead, uint64 Boundary, FViewFrame Frame)
 {
-    if (!bHasPosition) Board->ClearShadow(Member);
+    if (Ahead.IsEmpty())
+    {
+        if (!State->bViewPending) QueueView(Boundary, MoveTemp(Frame));
+        return;
+    }
+    if (State->RecordCursor < Ahead)
+    {
+        State->AwaitRecord = Ahead;
+        State->bViewPending = false;
+    }
+    else State->bViewPending = true; // the stream caught up while the read was returning
+}
+
+void URpgPlay::QueueView(uint64 Boundary, FViewFrame Frame)
+{
+    const TWeakObjectPtr<URpgPlay> Weak(this);
+    // Held testimony or an explicit withdrawal belongs to the last observation invalidation
+    // covered by this read, not to unrelated later walking. A latest-only
+    // view cannot disambiguate two unsampled knowledge changes.
+    const uint64 MemoryAt = FMath::Min(Boundary, State->SightBoundary.Get(Boundary));
+    State->SightBoundary.Reset();
+    const uint64 Version = ++State->NextViewVersion;
+    int32 Count = 0;
+    bool NeedIdentity = false;
+    for (auto& Row : Frame.Rows)
+    {
+        const FString Id = Read(Row.id);
+        if (Id == Read(State->Options.member)) continue;
+        if (!Row.stance.empty()) ++Count;
+        // Sight may have changed between the opening roster and starting the
+        // reader. Fetch appearance, but never take placement from a roster.
+        NeedIdentity |= Row.has_position && !State->Observed.Contains(Id) && !FindIdentity(State->Identities, Id);
+        const uint64 ShowAt = Row.current_sight && Row.has_position ? Boundary : MemoryAt;
+        Board->AtLanding(ShowAt, [Weak, Id, Seen = MoveTemp(Row), Version] {
+            auto* Play = Weak.Get();
+            if (!Play || Play->bLeaving || Play->State->ShownVersion.FindRef(Id) > Version) return;
+            Play->State->ShownVersion.Add(Id, Version);
+            Play->State->Observed.Add(Id, Seen);
+            if (Seen.has_position && Seen.standing) Play->State->Standing.Add(Id, Seen.standing);
+            else Play->State->Standing.Remove(Id);
+            Play->State->Words.Add(Id, {Read(Seen.stance), Seen.standing == 2});
+            Play->ShowObservation(Id);
+        });
+    }
+    if (NeedIdentity && State->Session) { State->bReadRoster = true; RefreshBoard(); }
+    UE_LOG(LogRpgPlay, Display, TEXT("VIEW sightings=%d words=%d"), static_cast<int32>(Frame.Rows.size()), Count);
+    Board->AtLanding(Boundary, [Weak] { if (auto* Play = Weak.Get(); Play && !Play->bLeaving) Play->PublishStatus(); });
+}
+
+void URpgPlay::ShowObservation(const FString& Id)
+{
+    const auto* Seen = State->Observed.Find(Id);
+    if (!Seen) return; // roster alone is neither a gain nor a withdrawal
+    if (!Seen->has_position)
+    {
+        Board->ClearShadow(Id);
+        if (Board->HasFigure(Id)) Board->RemoveFigure(Id);
+        return;
+    }
+    const FIntPoint At(Seen->cell.first, Seen->cell.second);
+    if (!Seen->current_sight && Board->HasShadow(Id))
+    {
+        const auto Ghost = Board->Shadows.FindRef(Id);
+        if (FVector2D(Ghost->GetActorLocation()).Equals(CentreOf(At), 0.01) &&
+            (!Seen->standing || Board->ShadowStanding.FindRef(Id) == Seen->standing)) return;
+    }
+    const bool NewLive = !Board->HasFigure(Id);
+    if (NewLive)
+    {
+        const auto* Identity = FindIdentity(State->Identities, Id);
+        if (!Identity) return; // the roster callback retries the released observation
+        Board->PlaceFigure(Id, SideOf(static_cast<int>(Identity->kind), !Identity->class_ref.empty(), !Identity->monster_ref.empty()), At, Identity);
+    }
+    ApplyCachedWord(Id);
+    if (!Seen->current_sight)
+    {
+        Board->SetObservedCell(Id, At);
+        Board->ShadowFigure(Id);
+        UE_LOG(LogRpgPlay, Display, TEXT("MEMORY %s %s"), *Id, *CellText(At));
+    }
+    else if (NewLive && Board->HasFigure(Id))
+    {
+        UE_LOG(LogRpgPlay, Display, TEXT("SIGHT observer=%s gained=%s"), *Read(State->Options.member), *Id);
+        UE_LOG(LogRpgPlay, Display, TEXT("JOINED %s %d %d"), *Id, At.X, At.Y);
+        if (OnFirstJoin) { auto Callback = MoveTemp(OnFirstJoin); OnFirstJoin = nullptr; Callback(); }
+    }
 }
 
 #if WITH_DEV_AUTOMATION_TESTS
@@ -903,10 +1002,77 @@ bool FRpgShadowSightingTest::RunTest(const FString& Parameters)
     const FString Member = TEXT("shadow-test");
     Board->PlaceFigure(Member, ERpgSide::Npc, FIntPoint(1, 1));
     Board->ShadowFigure(Member);
-    Play->ApplySightingPosition(Member, true);
+    Play->State = MakeShared<URpgPlay::FState, ESPMode::ThreadSafe>(FRpgTarget{});
+    rpgwire::Sighting Held; Held.id = "shadow-test"; Held.has_position = true; Held.cell = {1,1};
+    Play->QueueView(0, {{Held}});
     TestTrue(TEXT("a sighting with a position retains the shadow until gain"), Board->HasShadow(Member));
-    Play->ApplySightingPosition(Member, false);
+    Held.has_position = false;
+    Play->QueueView(0, {{Held}});
     TestFalse(TEXT("no position clears the shadow"), Board->HasShadow(Member));
+    World->DestroyWorld(false);
+    return !HasAnyErrors();
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FRpgPatrolLandingTest, "RpgBoard.Sight.PatrolMemoryAndItsWithdrawalLandWithTheObserver", EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FRpgPatrolLandingTest::RunTest(const FString& Parameters)
+{
+    UWorld* World = UWorld::CreateWorld(EWorldType::Game, false);
+    auto* Board = World->SpawnActor<ARpgBoard>();
+    auto* Play = URpgPlay::Create(Board, Board, {}, {}, {});
+    const FString Guard(TEXT("gate-2")), Player(TEXT("player"));
+    Play->State = MakeShared<URpgPlay::FState, ESPMode::ThreadSafe>(FRpgTarget{{}, {}, Player, {}});
+    Play->State->bRefreshing = true; // no RPCs; the test supplies the seat's answers
+    Play->bReady = true;
+    const FIntPoint A(-4,10), B(-2,8);
+    Board->SetFocus(Player);
+    Board->PlaceFigure(Player, ERpgSide::Player, {-8,17});
+    Board->PlaceFigure(Guard, ERpgSide::Monster, A);
+    rpgwire::Sighting Seen; Seen.id = "gate-2"; Seen.cell = {-4,10}; Seen.standing = 1; Seen.has_position = true; Seen.current_sight = true;
+    Play->QueueView(0, {{Seen}});
+    rpgwire::Sighting Empty = Seen; Empty.has_position = false; Empty.current_sight = false;
+    Play->State->RecordCursor = TEXT("r1");
+    Play->AcceptViewRead(TEXT("r2"), 0, {{Empty}});
+    TestTrue(TEXT("latest-only view ahead of the delivered cut is not shown"), Board->HasFigure(Guard) && Play->State->AwaitRecord == TEXT("r2"));
+    auto Move = [&](const FString& Id, FIntPoint To) {
+        Play->AcceptBeat(TEXT("moved"), FString::Printf(TEXT("{\"member\":\"%s\",\"position\":{\"x\":%d,\"y\":%d}}"), *Id, To.X, To.Y), TEXT("walk"));
+    };
+    Move(Player, {-7,17}); Move(Guard, B);
+    // Delivery can straddle frames, not just arrive all in the same tick.
+    Board->Tick(0); Board->Tick(0.1);
+    if (const auto Figure = Board->Figures.FindRef(Guard))
+        TestTrue(TEXT("buffered patrol must not run ahead of an unresolved observer step"), FVector2D(Figure->GetActorLocation()).Equals(CentreOf(A), 0.01));
+    Play->AcceptBeat(TEXT("sighted"), TEXT("{\"beat\":\"sighted\",\"observer\":\"player\",\"lost\":[\"gate-2\"]}"), TEXT("walk"));
+    Move(Player, {-8,17});
+    Play->AcceptBeat(TEXT("sighted"), TEXT("{\"beat\":\"sighted\",\"observer\":\"player\",\"knowledge_changed\":true}"), TEXT("return"));
+    Move(Player, {-9,17}); // no further sight change; do not wait for the whole walk
+    Play->QueueView(3, {{Empty}});
+    Board->Tick(0.1);
+    TestTrue(TEXT("guard stays live before stepping out of sight"), Board->HasFigure(Guard));
+    if (const auto Figure = Board->Figures.FindRef(Guard))
+        TestTrue(TEXT("incoming hidden patrol is not animated ahead of the loss"), FVector2D(Figure->GetActorLocation()).Equals(CentreOf(A), 0.01));
+    Board->Tick(0.21);
+    TestTrue(TEXT("loss on first landing leaves a ghost"), Board->HasShadow(Guard));
+    if (const auto Ghost = Board->Shadows.FindRef(Guard))
+        TestTrue(TEXT("ghost is at last observed A, never the ledger endpoint B"), FVector2D(Ghost->GetActorLocation()).Equals(CentreOf(A), 0.01));
+    Board->Tick(0.2);
+    TestTrue(TEXT("future view has not withdrawn the ghost between steps"), Board->HasShadow(Guard));
+    Board->Tick(0.21);
+    TestFalse(TEXT("empty on second landing, no regain required"), Board->HasShadow(Guard) || Board->HasFigure(Guard));
+
+    // Separate route: a held sighting can hydrate a ghost even if no live
+    // figure exists yet. Regain comes from the new sighting, not Cells.
+    rpgwire::Member Identity; Identity.id = "gate-2"; Identity.kind = rpgwire::Member::Kind::Monster;
+    Play->State->Identities.push_back(Identity);
+    Seen.current_sight = false;
+    Play->QueueView(2, {{Seen}});
+    TestTrue(TEXT("reconnect shows held A as a shadow, not a live figure"), Board->HasShadow(Guard) && !Board->HasFigure(Guard));
+    Seen.current_sight = true; Seen.cell = {-3,9};
+    Play->QueueView(3, {{Seen}});
+    TestTrue(TEXT("ghost persists before the regain landing"), Board->HasShadow(Guard));
+    Board->Tick(0.41);
+    const auto Regained = Board->Figures.FindRef(Guard);
+    TestTrue(TEXT("regain draws one live figure at the disclosed cell, not ledger B"), Regained && !Board->HasShadow(Guard) &&
+        FVector2D(Regained->GetActorLocation()).Equals(CentreOf({-3,9}), 0.01));
     World->DestroyWorld(false);
     return !HasAnyErrors();
 }

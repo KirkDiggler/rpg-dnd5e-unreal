@@ -128,6 +128,7 @@ struct Sighting
     Cell cell;           // rpgwire::Cell — using Cell = std::pair<int, int>, RpgSession.h:34
     int standing = 0;    // dnd5e.api.session.v1alpha1.Standing: 1 up, 2 downed
     bool has_position = false; // live or remembered placement; false for known-of
+    bool current_sight = false; // the sight channel is current, not merely held
 };
 
 struct StoryCheck

@@ -60,6 +60,7 @@ public:
 private:
     friend class URpgPlay;
     friend class FRpgNativeDownedTest;
+    friend class FRpgPatrolLandingTest;
     TSharedPtr<const FRpgManifest> Manifest;
     void PlaceFigure(const FString& Member, ERpgSide Side, const FIntPoint& Cell, const rpgwire::Member* Identity);
     AActor* SpawnNative(UClass* Class, const FVector& Location) const;
@@ -86,6 +87,14 @@ private:
     void RemoveFigure(const FString& Member);
     void SetFigureSide(const FString& Member, ERpgSide Side);
     void BeginMotion(const FMotionStep& Step);
+    void StopMotion(const FString& Member);
+    void SetObservedCell(const FString& Member, const FIntPoint& Cell);
+    // Local playback ordinals, never wire cursors. Advance only on a completed
+    // seated player's transform. Callbacks run outside Playing iteration.
+    uint64 WalkQueued = 0, WalkLanded = 0;
+    struct FLanding { uint64 Step; TFunction<void()> Show; };
+    TArray<FLanding> Landings;
+    void AtLanding(uint64 Step, TFunction<void()> Show);
     TMap<FString, FIntPoint> Cells;
     FIntPoint StartCell = FIntPoint::ZeroValue;
     TArray<FIntPoint> KnownCells;
