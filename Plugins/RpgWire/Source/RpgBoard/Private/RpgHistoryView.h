@@ -1,20 +1,18 @@
 #pragma once
 #include "Widgets/SCompoundWidget.h"
-#include "UObject/StrongObjectPtr.h"
 #include "RpgPlay.h"
 
 class SScrollBox;
 class SBox;
 class SVerticalBox;
 class SButton;
-class APlayerController;
 
 // The view owns selection and focus; the seat owns the story. No RPC or record lookup here.
 class SRpgHistoryView final : public SCompoundWidget
 {
 public:
     SLATE_BEGIN_ARGS(SRpgHistoryView) {} SLATE_END_ARGS()
-    void Construct(const FArguments&, APlayerController* Owner);
+    void Construct(const FArguments&);
     void Sync(TSharedPtr<const TArray<FRpgStoryEntry>> Source, const TArray<FString>& Record, bool DebugAllowed, const TSet<FString>& Offers = {});
     TFunction<void(const FString&)> OnReply;
     void Open(int32 Entry);
@@ -26,8 +24,6 @@ public:
     bool IsReaderOpen() const { return bOpen; }
     FReply OnPreviewKeyDown(const FGeometry&, const FKeyEvent&) override;
 private:
-    TWeakObjectPtr<APlayerController> Owner;
-    TStrongObjectPtr<UClass> CueClass;
     TSharedPtr<SVerticalBox> Body;
     TSet<FString> ReplyMembers;
     TSharedPtr<SButton> ReplyButton;

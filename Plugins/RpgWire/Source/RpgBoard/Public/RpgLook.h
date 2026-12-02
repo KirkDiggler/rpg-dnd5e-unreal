@@ -18,7 +18,7 @@ inline constexpr double kTargetRingRadius = 78., kTargetRingWidth = 11., kTarget
 inline const FLinearColor kTargetRing = FLinearColor::FromSRGBColor(FColor(0x11,0xb9,0xd0));
 inline const FLinearColor kTargetRingFocus = FLinearColor::FromSRGBColor(FColor(0xff,0xe0,0x42));
 inline constexpr float kHudMinScale = 1.5f;
-inline constexpr float kCueWidth = 320.f, kCueHeight = 50.f;
+inline constexpr float kCueWidth = 320.f;
 inline constexpr float kReaderWidth = 555.f, kReaderHeight = 450.f;
 inline const FLinearColor kHistoryGold(0.92f, 0.71f, 0.33f), kHistoryPanel(0.025f, 0.033f, 0.04f, 0.95f);
 inline constexpr float kHudButtonPaddingX = 10.f, kHudButtonPaddingY = 8.f;

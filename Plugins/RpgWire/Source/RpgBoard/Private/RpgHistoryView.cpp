@@ -1,13 +1,7 @@
 #include "RpgHistoryView.h"
-#include "Blueprint/UserWidget.h"
 #include "RpgLook.h"
-#include "Components/TextBlock.h"
-#include "GameFramework/PlayerController.h"
 #include "Framework/Application/SlateApplication.h"
-#include "Misc/ConfigCacheIni.h"
-#include "Misc/PackageName.h"
 #include "Styling/CoreStyle.h"
-#include "UObject/UnrealType.h"
 #include "Widgets/Input/SButton.h"
 #include "Widgets/Layout/SBorder.h"
 #include "Widgets/Layout/SBox.h"
@@ -21,17 +15,11 @@ namespace
 TSharedRef<STextBlock> Words(const FString& Text, int Size, bool Accent = false)
 {
     return SNew(STextBlock).Text(FText::FromString(Text)).AutoWrapText(true)
-        .Font(FCoreStyle::GetDefaultFontStyle(Accent ? "Bold" : "Regular", Size))
-        .ColorAndOpacity(Accent ? RpgLook::kHistoryGold : FLinearColor::White);
+        .Font(FCoreStyle::GetDefaultFontStyle(Accent ? "Bold" : "Regular", Size));
 }
 }
-void SRpgHistoryView::Construct(const FArguments&, APlayerController* Player)
+void SRpgHistoryView::Construct(const FArguments&)
 {
-    Owner = Player;
-    FString Path;
-    if (Player && GConfig->GetString(TEXT("Rpg.History"), TEXT("RecentRowClass"), Path, GGameIni) &&
-        FPackageName::DoesPackageExist(FPackageName::ObjectPathToPackageName(Path)))
-        CueClass.Reset(LoadClass<UUserWidget>(nullptr, *Path));
     ChildSlot[SNew(SBorder).BorderImage(FCoreStyle::Get().GetBrush("WhiteBrush"))
         .BorderBackgroundColor(RpgLook::kHistoryPanel).Padding(10)
         [SNew(SVerticalBox)
@@ -46,25 +34,7 @@ void SRpgHistoryView::LogPreview() const
 TSharedRef<SWidget> SRpgHistoryView::Cue(const FRpgStoryEntry& Entry)
 {
     const FString Identity = Entry.Who + TEXT("   ·   ") + Entry.Kind;
-    if (auto* Class = CueClass.Get(); Class && Owner.IsValid())
-        if (auto* Row = CreateWidget<UUserWidget>(Owner.Get(), Class))
-        {
-            auto* Demo = FindFProperty<FBoolProperty>(Class, TEXT("bDemoActive"));
-            auto* Label = Cast<UTextBlock>(Row->GetWidgetFromName(TEXT("TXT_Event")));
-            if (Demo && Label)
-            {
-                Demo->SetPropertyValue_InContainer(Row, false);
-                const FText Text = FText::FromString(Identity);
-                if (auto* Override = FindFProperty<FTextProperty>(Class, TEXT("Text_Override")))
-                    Override->SetPropertyValue_InContainer(Row, Text);
-                auto Widget = Row->TakeWidget(); // constructs the Blueprint before overriding its sample text
-                Label->SetText(Text);
-                auto Font = Label->GetFont(); Font.Size = 19; Label->SetFont(Font);
-                Row->SetVisibility(ESlateVisibility::HitTestInvisible);
-                return SNew(SBox).WidthOverride(RpgLook::kCueWidth).HeightOverride(RpgLook::kCueHeight)[Widget];
-            }
-        }
-    return Words(Identity, 13);
+    return Words(Identity, 15);
 }
 void SRpgHistoryView::Sync(TSharedPtr<const TArray<FRpgStoryEntry>> NewSource, const TArray<FString>& Record, bool DebugAllowed, const TSet<FString>& Offers)
 {

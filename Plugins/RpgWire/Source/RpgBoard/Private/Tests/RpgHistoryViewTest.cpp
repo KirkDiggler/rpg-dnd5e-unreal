@@ -21,7 +21,7 @@ TSharedPtr<SButton> ButtonAt(SWidget& Widget, int32& Skip)
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FRecentCueTest,"RpgClient.RpgBoard.Panel.RecentCueOpensTheSelectedEntry",EAutomationTestFlags::EditorContext|EAutomationTestFlags::EngineFilter)
 bool FRecentCueTest::RunTest(const FString&)
 {
-    auto View = SNew(SRpgHistoryView, nullptr);
+    auto View = SNew(SRpgHistoryView);
     auto Entries = MakeShared<TArray<FRpgStoryEntry>>();
     rpgwire::Act Act; Act.subject = "pedlar"; Act.family = 1; Act.verb = "speak"; Act.act = "speak:123"; Act.display = rpgwire::Act::Kind::Speech;
     for (auto Words : {"First", "Second"}) { Act.words = Words; AppendEvent(*Entries, Act, TEXT("me")); }
@@ -50,7 +50,7 @@ static TSharedPtr<SButton> SpokenButton(SWidget& Widget, const FString& Line, TS
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FReadSpeechToast,"RpgClient.RpgBoard.Panel.ReadSpeechWhileAnotherGuardSpeaks",EAutomationTestFlags::EditorContext|EAutomationTestFlags::EngineFilter)
 bool FReadSpeechToast::RunTest(const FString&)
 {
-    auto View = SNew(SRpgHistoryView, nullptr);
+    auto View = SNew(SRpgHistoryView);
     auto Rows = MakeShared<TArray<FRpgStoryEntry>>();
     rpgwire::Act Act; Act.display = rpgwire::Act::Kind::Speech; Act.subject_name="Guard";
     auto Say = [&](const char* Line) { Act.words=Line; AppendEvent(*Rows,Act,TEXT("me")); View->Sync(Rows,{},false); };
@@ -76,7 +76,7 @@ bool FReadSpeechToast::RunTest(const FString&)
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FReplyToastTest,"RpgBoard.Say.ReplyBelongsToThisLiveHailAndCurrentOffer",EAutomationTestFlags::EditorContext|EAutomationTestFlags::EngineFilter)
 bool FReplyToastTest::RunTest(const FString&)
 {
-    auto View=SNew(SRpgHistoryView,nullptr); auto Rows=MakeShared<TArray<FRpgStoryEntry>>();
+    auto View=SNew(SRpgHistoryView); auto Rows=MakeShared<TArray<FRpgStoryEntry>>();
     FString Chosen; View->OnReply=[&](const FString& Member){ Chosen=Member; };
     rpgwire::Act A; A.display=rpgwire::Act::Kind::Speech; A.subject_name="Guard"; A.words="Halt";
     A.member_address=true; A.subject="door"; A.target="elsewhere";
@@ -99,7 +99,7 @@ bool FReplyToastTest::RunTest(const FString&)
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FLocalEscapeTest,"RpgClient.RpgBoard.Panel.ReaderEscapeIsLocal",EAutomationTestFlags::EditorContext|EAutomationTestFlags::EngineFilter)
 bool FLocalEscapeTest::RunTest(const FString&)
 {
-    auto View = SNew(SRpgHistoryView, nullptr);
+    auto View = SNew(SRpgHistoryView);
     const FKeyEvent Escape(EKeys::Escape, FModifierKeysState(), 0, false, 0, 0);
     View->Open(INDEX_NONE);
     TestTrue(TEXT("the open reader consumes Esc"), View->OnPreviewKeyDown({}, Escape).IsEventHandled());

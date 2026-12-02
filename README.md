@@ -98,8 +98,9 @@ character in this process. History and map knowledge come from the new run. If
 replacement fails after abandonment, **Continue restart** retries the unfinished
 step. This is not rejoin, and is not offered for a multiplayer party.
 
-`scripts/mount-content.sh` links the private `Content/Synty` widget pack if
-installed. Without it the same cue is a text button. In development builds
+Speech and history use plain Slate controls whether or not private art is mounted.
+The panel position and how many lines are on screen are presentation choices,
+not requirements of the speech stream. In development builds
 only, `rpg.hud.record 1` offers a separate Debug view for raw record beats
 and refusals. The player reader never draws from Debug.
 
