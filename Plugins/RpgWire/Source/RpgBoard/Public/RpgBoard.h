@@ -31,7 +31,7 @@ public:
     void SetManifest(const FRpgManifest& InManifest);
     void BuildFloor(const TArray<FIntPoint>& Cells, const FIntPoint& StartCell);
     void ShotSubjects(TArray<FRpgShotSubject>& Out) const;
-    void BuildWalls(const TArray<FRpgWall>& Walls);
+    void QueueWalls(TArray<FRpgWall> Layout);
     void BuildGround();
     void SetFigureWord(const FString& Member, const FString& Word);
     void SetFigureDowned(const FString& Member, bool Downed);
@@ -59,11 +59,12 @@ public:
 
 private:
     friend class URpgPlay;
-    friend class FSpeechRingsTest;
-    UPROPERTY() TMap<FString, TObjectPtr<AActor>> SpeechRings;
-    FString BrightSpeechRing;
-    void SetSpeechRings(const TArray<FString>& Members, const FString& Bright);
-    void PositionSpeechRings();
+    friend class FTargetRingsTest;
+    friend class FWallRefreshPhaseTest;
+    UPROPERTY() TMap<FString, TObjectPtr<AActor>> TargetRings;
+    FString BrightTargetRing;
+    void SetTargetRings(const TArray<FString>& Members, const FString& Bright);
+    void PositionTargetRings();
     friend class FRpgNativeDownedTest;
     friend class FOneRollRevealTest;
     friend class FRpgPatrolLandingTest;
@@ -117,6 +118,8 @@ private:
     UPROPERTY() TMap<FString, TObjectPtr<AActor>> Shadows;
     TMap<FString, int32> ShadowStanding;
     FBox FloorBounds = FBox(ForceInit);
+    TOptional<TArray<FRpgWall>> PendingWalls;
+    void ApplyWalls(const TArray<FRpgWall>& Layout);
     UPROPERTY() TArray<TObjectPtr<AActor>> Walls;
     UPROPERTY() TObjectPtr<AActor> Ground;
     UPROPERTY() TMap<FString, TObjectPtr<AActor>> Figures;

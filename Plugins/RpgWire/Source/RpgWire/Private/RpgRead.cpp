@@ -24,6 +24,21 @@ Member::Kind ReadKind(v1::MemberKind kind)
 Declaration ReadDeclaration(const v1::Declaration& wire)
 {
     Declaration row{wire.id(), int(wire.verb()), int(wire.slot()), wire.available(), wire.why().text(), v1::Verb_Name(wire.verb())};
+    row.attackName = wire.attack().name();
+    row.description = wire.information().description();
+    for (const auto& fact : wire.information().details()) row.details.emplace_back(fact.label(), fact.value());
+    const auto answer = [](const auto& e) { return EffectAnswer{e.id(), e.reason(), e.benefit(), int(e.state())}; };
+    const auto effect = [&](const v1::EffectRow& e) {
+        return ActionEffect{answer(e), e.ref(), e.name(), e.description(), e.source_id(), int(e.participation())};
+    };
+    for (const auto& e : wire.effects()) row.effects.push_back(effect(e));
+    for (const auto& c : wire.candidates())
+    {
+        TargetOffer target{c.member(), c.why().text(), c.available()};
+        for (const auto& e : c.effects()) target.answers.push_back(answer(e));
+        for (const auto& e : c.held_effects()) target.held.push_back(effect(e));
+        row.targets.push_back(std::move(target));
+    }
     for (const auto& option : wire.speak_options())
         if (option.has_member_id() && !option.member_id().empty() && !option.option_id().empty())
             row.lines.push_back({option.member_id(), option.option_id(), option.line(), option.revision(), option.available() && !option.pending(), option.pending()});

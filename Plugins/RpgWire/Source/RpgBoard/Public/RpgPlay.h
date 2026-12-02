@@ -17,6 +17,7 @@ struct FRpgVerbButton
     bool bEnabled = false;
     FString Reason;
     bool bCommit = false;
+    FString Selector;
     bool operator==(const FRpgVerbButton&) const = default;
 };
 
@@ -46,10 +47,11 @@ struct FRpgStoryEntry
     bool bAttackCheck = false;
 };
 
-struct FRpgSpeechTarget
+struct FRpgTargetRow
 {
     FString Member, Label;
-    bool operator==(const FRpgSpeechTarget&) const = default;
+    bool bAvailable = true;
+    bool operator==(const FRpgTargetRow&) const = default;
 };
 
 struct FRpgLineChoice
@@ -83,8 +85,8 @@ struct FRpgPanelModel
     TArray<FString> Record;
     TSharedPtr<const TArray<FRpgStoryEntry>> History;
     TArray<FRpgLineChoice> Choices;
-    TArray<FRpgSpeechTarget> SpeechTargets;
-    FString SelectedSpeaker;
+    TArray<FRpgTargetRow> TargetRows;
+    FString SelectedSpeaker, Preview, TargetSelector;
     ERpgRestart Restart = ERpgRestart::Hidden;
     FString RestartError;
     FRpgRollCard Roll;
@@ -127,10 +129,11 @@ public:
     void ToggleFollow();
     void CancelSelection();
     void CancelOrLeave();
-    void PressVerb(int32 Verb);
+    void PressVerb(int32 Verb, const FString& Selector = {});
+    bool BrowsingTargets() const { return ArmedVerb != 0 && SpeechTarget.IsEmpty(); }
     void ChooseLine(const FRpgLineChoice& Choice);
-    void SelectSpeechTarget(const FString& Member);
-    void PreviewSpeechTarget(const FString& Member);
+    void SelectTarget(const FString& Member, const FString& ExpectedSelector = {});
+    void FocusTarget(const FString& Member);
     TFunction<void(const FRpgTarget&)> OnRestart;
     void AskRestart();
     void CancelRestart();
@@ -169,15 +172,15 @@ private:
     FString LastWords;
     TArray<FString> Record;
     TSharedPtr<TArray<FRpgStoryEntry>> History = MakeShared<TArray<FRpgStoryEntry>>();
-    FString SpeechTarget, SpeechPreview, WaitReason, RestartError;
-    void SyncSpeechRings(const FRpgPanelModel& Model);
+    FString SpeechTarget, FocusMember, AttackSelector, WaitReason, RestartError;
+    void SyncTargetRings(const FRpgPanelModel& Model);
     FRpgRestartPrompt RestartPrompt;
     void CheckRestart(const FString& Dungeon);
     void AddRecord(const FString& Line);
     FRpgPanelModel BuildPanel() const;
 #if WITH_DEV_AUTOMATION_TESTS
     friend class FTwoSayTargetsTest;
-    friend class FSpeechRingsTest;
+    friend class FTargetRingsTest;
     friend class FRpgPanelAttackTest;
     friend class FRpgPanelStandingTest;
     TFunction<void(const FAct&)> TestAct;

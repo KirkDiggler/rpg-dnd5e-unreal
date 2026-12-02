@@ -37,6 +37,7 @@ private:
     template<bool ARpgPlayerController::*Held>
     void BindHeldKey(const FKey& Key);
 
+    TOptional<FString> LastBoardHover;
     bool bQHeld = false, bEHeld = false;
     bool bWHeld = false, bAHeld = false, bSHeld = false, bDHeld = false;
     bool bPanHeld = false, bOrbitHeld = false;
