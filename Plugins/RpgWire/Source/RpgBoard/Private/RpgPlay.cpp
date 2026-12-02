@@ -907,6 +907,12 @@ void URpgPlay::SyncTargetRings(const FRpgPanelModel& Model)
     Board->SetTargetRings(Members, Model.SelectedSpeaker.IsEmpty() ? FocusMember : Model.SelectedSpeaker);
 }
 
+void URpgPlay::OpenReply(const FString& Member)
+{
+    if (!CanAct(TEXT("reply")) || !BuildPanel().ReplyMembers.Contains(Member)) return;
+    PressVerb(kSpeak);
+    SelectTarget(Member);
+}
 void URpgPlay::ChooseLine(const FRpgLineChoice& Choice)
 {
     if (!CanAct(TEXT("say")) || ArmedVerb != kSpeak || Choice.Member != SpeechTarget || !Choice.bEnabled) return;
@@ -1531,6 +1537,11 @@ FRpgPanelModel URpgPlay::BuildPanel() const
     Model.Roll = State->Roll.Card;
     Model.Restart = RestartPrompt.Stage; Model.RestartError = RestartError;
     if (!IsValid(Board) || bLeaving) return Model;
+    if (bReady && !bActing && !RestartPrompt.BlocksPlay())
+        for (const auto& row : State->Afforded_.declarations)
+            if (row.verb == kSpeak && row.available)
+                for (const auto& line : row.lines)
+                    if (line.enabled && !line.pending && Board->HasFigure(Read(line.member))) Model.ReplyMembers.Add(Read(line.member));
     auto label = [&](const FString& member) {
         const auto* id = FindIdentity(State->Identities, member);
         return id && !id->name.empty() ? Read(id->name) : FString(TEXT("Someone"));
@@ -1618,6 +1629,13 @@ bool FTwoSayTargetsTest::RunTest(const FString&)
     auto WithPending = Play->BuildPanel().Choices;
     TestTrue(TEXT("pending is visible but cannot send"),WithPending.Num()==2 && !WithPending.Last().bEnabled);
     if (WithPending.Num()==2) Play->ChooseLine(WithPending.Last());
+    Play->CancelSelection(); Play->OpenReply(TEXT("lost"));
+    TestEqual(TEXT("no Reply to an undrawn speaker"),Play->ArmedVerb,0);
+    auto& Offers=Play->State->Afforded_.declarations.back(); Offers.lines[2].enabled=false;
+    Play->OpenReply(TEXT("bench")); TestEqual(TEXT("pending-only member cannot arm Reply"),Play->ArmedVerb,0);
+    Offers.lines[2].enabled=true; Play->bActing=true; Play->OpenReply(TEXT("bench"));
+    TestEqual(TEXT("busy seat cannot reply"),Play->ArmedVerb,0); Play->bActing=false;
+    Play->OpenReply(TEXT("bench")); TestTrue(TEXT("Reply opens only the exact guard's current lines"),Play->BuildPanel().Choices==WithPending);
     auto Old=Bench; --Old.Revision; Play->ChooseLine(Old); TestEqual(TEXT("selection and stale clicks are local"),Sends,0);
     Play->ChooseLine(Bench); TestEqual(TEXT("only committing the current line dispatches"),Sends,1);
     World->DestroyWorld(false); return !HasAnyErrors();

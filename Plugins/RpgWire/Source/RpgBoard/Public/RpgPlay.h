@@ -45,6 +45,7 @@ struct FRpgStoryEntry
     FString Group, Who, Kind, Sentence, Words, OtherRoll;
     TOptional<FRpgStoryCheck> Check;
     bool bCue = false;
+    FString ReplyMember; // stable subject of live speech addressed to this seat
     bool bCatchUp = false;
     bool bSpeech = false; // a disclosed utterance, not narration or a check
     bool bAttackCheck = false;
@@ -90,6 +91,7 @@ struct FRpgPanelModel
     TArray<FRpgLineChoice> Choices;
     TArray<FRpgTargetRow> TargetRows;
     FString SelectedSpeaker, TargetSelector;
+    TSet<FString> ReplyMembers;
     TOptional<FRpgInspection> FocusedInfo, PinnedInfo;
     bool bHasPin = false;
     FString CompactText() const { return FocusedInfo ? FocusedInfo->Format(false) : FString(); }
@@ -139,6 +141,7 @@ public:
     void PressVerb(int32 Verb, const FString& Selector = {});
     bool BrowsingTargets() const { return ArmedVerb != 0 && SpeechTarget.IsEmpty(); }
     void ChooseLine(const FRpgLineChoice& Choice);
+    void OpenReply(const FString& Member);
     void SelectTarget(const FString& Member, const FString& ExpectedSelector = {});
     void FocusTarget(const FString& Member);
     void PinInspection();
