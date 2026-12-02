@@ -1,0 +1,12 @@
+## Shipped
+- The compact reader shows the released speech sentence and opens history at the selected utterance. [PR](https://github.com/KirkDiggler/rpg-dnd5e-unreal/pull/44)
+
+## Decided
+- Keep the speech button outside the rebuilt shortcuts because a later arrival must not replace the widget under the pointer. Give each utterance eight seconds off-hover, in arrival order, because multiple guards can speak before the player finishes one sentence. [Slice](https://github.com/KirkDiggler/rpg-dnd5e-unreal/issues/42)
+- Reuse the full reader for details because reading is not choosing a line. Use typed speech rather than display text because the march's words are a separate presentation act. [March](https://github.com/KirkDiggler/rpg-dnd5e-unreal/issues/43)
+
+## Found
+- Three NPCs hailed the seat in the castle, but only the captain currently offered lines. The captain's full speech stayed visible through both other hails in the hover walk. [Verification](https://github.com/KirkDiggler/rpg-dnd5e-unreal/pull/44)
+
+## Mistaken
+- The previous compact cue logged the full sentence but displayed the speaker and event kind; seeing the words in the log did not mean a player could read them. [Baseline](https://github.com/KirkDiggler/rpg-dnd5e-unreal/issues/42)
