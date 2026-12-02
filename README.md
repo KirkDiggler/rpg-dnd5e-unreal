@@ -52,7 +52,8 @@ not replay old attacks as new rolls. This does not synchronize witnesses’ dice
 | Hold Q / E | Rotate left / right without changing tilt |
 | Wheel | Step between the four camera levels |
 | F | Toggle following the player figure |
-| Esc | Cancel a selection, or leave when none is armed |
+| I | Pin the focused weapon offer and target without attacking |
+| Esc | Close pinned details first; otherwise cancel a selection, or leave if none is armed |
 
 | Level | Distance | Pitch | Horizontal FOV |
 | --- | ---: | ---: | ---: |
@@ -66,8 +67,12 @@ verbs in the centre, and the commit button on the right. Choose a weapon
 (e.g. **Longsword**) to inspect targets. Point at a figure or its name: the
 gold ring and preview follow the same person. The card shows base facts,
 your effects and disclosed target effects. An out-of-reach target can still
-be inspected. Hovering never swings; click an available target to attack.
-Esc or right click cancels targeting. The commit slot is **Wait**
+be inspected. To compare two targets, hover the first and press **I**, or use
+**Pin** beside its name. The left reader follows that offer, not the pointer;
+hover another figure to see its compact preview on the right. If the pinned
+offer disappears, the reader says so instead of keeping old damage or effects.
+**Esc** closes pinned details before canceling targeting. Reading never swings;
+click an available target to attack. Right click cancels targeting. The commit slot is **Wait**
 in free roam and **End Turn** in a fight. Neither is bound to a key.
 
 Choose **Say** to ring the visible figures this seat can speak to in cyan.

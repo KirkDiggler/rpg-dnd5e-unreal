@@ -157,8 +157,19 @@ void ARpgHud::RebuildWidgets(const FRpgPanelModel& Model)
             [SNew(SScrollBox) + SScrollBox::Slot()[SAssignNew(PreviewText,STextBlock).AutoWrapText(true)]]]];
     PreviewBox->SetWidthOverride(RpgLook::kPreviewWidth * TargetScale);
     PreviewBox->SetMaxDesiredHeight(RpgLook::kPreviewHeight * TargetScale);
-    PreviewBox->SetVisibility(Model.Preview.IsEmpty() ? EVisibility::Collapsed : EVisibility::Visible);
-    PreviewText->SetFont(TargetFont); PreviewText->SetText(FText::FromString(Model.Preview));
+    PreviewBox->SetVisibility(Model.FocusedInfo ? EVisibility::Visible : EVisibility::Collapsed);
+    PreviewText->SetFont(TargetFont); PreviewText->SetText(FText::FromString(Model.CompactText()));
+    if (!DetailsBox)
+        Root->AddSlot().HAlign(HAlign_Left).VAlign(VAlign_Center).Padding(12.f)
+        [SAssignNew(DetailsBox,SBox)[SNew(SBorder).BorderImage(&PanelBrush).Padding(12.f)
+            [SNew(SVerticalBox)
+                + SVerticalBox::Slot().AutoHeight()[SNew(SButton).Text(FText::FromString(TEXT("Pinned details   ·   Close (Esc)")))
+                    .OnClicked_Lambda([Weak=Play] { if (auto* P=Weak.Get()) P->CloseInspection(); return FReply::Handled(); })]
+                + SVerticalBox::Slot().FillHeight(1.f)[SNew(SScrollBox) + SScrollBox::Slot()[SAssignNew(DetailsText,STextBlock).AutoWrapText(true)]]]]];
+    DetailsBox->SetWidthOverride(RpgLook::kPreviewWidth * TargetScale);
+    DetailsBox->SetHeightOverride(RpgLook::kPreviewHeight * TargetScale);
+    DetailsBox->SetVisibility(Model.bHasPin ? EVisibility::Visible : EVisibility::Collapsed);
+    DetailsText->SetFont(TargetFont); DetailsText->SetText(FText::FromString(Model.DetailsText()));
     UE_LOG(LogRpgPlay, Display, TEXT("PANEL scale=%.2f"), Scale);
     if (!HistoryView) Root->AddSlot().HAlign(HAlign_Left).VAlign(VAlign_Top).Padding(18,70,18,0)
         [SAssignNew(HistoryView, SRpgHistoryView, GetOwningPlayerController())];
@@ -193,7 +204,13 @@ void ARpgHud::RebuildWidgets(const FRpgPanelModel& Model)
                 [SNew(STextBlock).Font(TargetFont).AutoWrapText(true).Text(FText::FromString(Row.bAvailable ? Row.Label : Row.Label + TEXT(" · unavailable")))];
             Button->SetOnFocusReceived(FSimpleDelegate::CreateUObject(this,&ARpgHud::MarkTargetRow,Id,true,true));
             Button->SetOnFocusLost(FSimpleDelegate::CreateUObject(this,&ARpgHud::MarkTargetRow,Id,true,false));
-            Targets->AddSlot()[Button];
+            if (Model.TargetSelector.IsEmpty()) Targets->AddSlot()[Button];
+            else Targets->AddSlot()[SNew(SHorizontalBox)
+                + SHorizontalBox::Slot().FillWidth(1.f)[Button]
+                + SHorizontalBox::Slot().AutoWidth()[SNew(SButton)
+                    .ToolTipText(FText::FromString(TEXT("Pin details without attacking (I)")))
+                    .OnClicked_Lambda([Weak=Play,Id,Selector=Model.TargetSelector]{ if (auto* P=Weak.Get()) { P->PinTarget(Selector,Id); } return FReply::Handled(); })
+                    [SNew(STextBlock).Font(TargetFont).Text(FText::FromString(TEXT("Pin")))]]];
             Buttons.Emplace((Model.TargetSelector.IsEmpty() ? FString(TEXT("Say target ")) : FString(TEXT("Attack target "))) + Id, Button);
         }
     }
@@ -239,7 +256,7 @@ bool ARpgHud::PointerIsOverPanel(const FVector2D& ScreenPos) const
         const FBox2D Area = PanelArea(Widget);
         return Area.bIsValid && Area.IsInsideOrOn(ScreenPos);
     };
-    return Root && ((PreviewBox && PreviewBox->GetVisibility().IsVisible() && Contains(*PreviewBox)) || (Bar && Contains(*Bar)) || (HistoryView && Contains(*HistoryView)) || (Rows && Contains(*Rows)));
+    return Root && ((DetailsBox && DetailsBox->GetVisibility().IsVisible() && Contains(*DetailsBox)) || (PreviewBox && PreviewBox->GetVisibility().IsVisible() && Contains(*PreviewBox)) || (Bar && Contains(*Bar)) || (HistoryView && Contains(*HistoryView)) || (Rows && Contains(*Rows)));
 }
 
 void ARpgHud::LogPanelRects() const
@@ -350,7 +367,7 @@ void ARpgHud::EndPlay(const EEndPlayReason::Type Reason)
     if (Root && GEngine && GEngine->GameViewport) GEngine->GameViewport->RemoveViewportWidgetContent(Root.ToSharedRef());
     ClearLobby();
     Root.Reset();
-    Rows.Reset(); PreviewBox.Reset(); PreviewText.Reset();
+    Rows.Reset(); PreviewBox.Reset(); PreviewText.Reset(); DetailsBox.Reset(); DetailsText.Reset();
     HistoryView.Reset();
     Bar.Reset();
     Buttons.Reset();

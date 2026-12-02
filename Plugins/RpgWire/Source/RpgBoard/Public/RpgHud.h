@@ -54,7 +54,8 @@ private:
     TArray<FRpgTargetRow> CachedTargetRows;
     FString CachedSpeaker, CachedSelector, HoverSpeaker, KeySpeaker;
     TSharedPtr<class STextBlock> PreviewText;
-    TSharedPtr<class SBox> PreviewBox;
+    TSharedPtr<class SBox> PreviewBox, DetailsBox;
+    TSharedPtr<class STextBlock> DetailsText;
     float CachedScale = 0.f;
     void MarkTargetRow(FString Member, bool Keyboard, bool Entering);
     FString CachedStatus, CachedStanding;
