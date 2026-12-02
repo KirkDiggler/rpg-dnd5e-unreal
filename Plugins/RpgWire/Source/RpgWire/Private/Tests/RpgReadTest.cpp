@@ -180,9 +180,9 @@ template<class D> static bool ChangesWithFocus(const D& row)
     {
         const auto a = row.Focus("captain"), b = row.Focus("guard");
         return row.details.size()==1 && row.details.front().second=="5 ft" &&
-            a.actor.size()==1 && a.actor[0].benefit.empty() && a.actor[0].reason=="Needs advantage" &&
+            a.actor.size()==2 && a.actor[1].id=="other" && a.actor[1].benefit=="+2 damage" && a.actor[0].benefit.empty() && a.actor[0].reason=="Needs advantage" &&
             a.actor[0].participation==2 && a.held.size()==1 && a.held[0].name=="Ward" &&
-            b.actor.size()==1 && b.actor[0].benefit=="+1d6 damage" && b.held.empty() &&
+            a.why=="Too far" && b.why.empty() && b.actor.size()==2 && b.actor[0].benefit=="+1d6 damage" && b.held.empty() &&
             a.candidateAvailable==false && b.candidateAvailable==true && !row.Focus("unknown").candidateAvailable.has_value();
     }
     return false;
@@ -194,7 +194,8 @@ bool FFocusedActionInfo::RunTest(const FString&)
     pb::Declaration offer;
     auto* fact=offer.mutable_information()->add_details(); fact->set_label("Reach"); fact->set_value("5 ft");
     auto* actor=offer.add_effects(); actor->set_id("opaque"); actor->set_benefit("+1d6 damage"); actor->set_participation(pb::EFFECT_PARTICIPATION_LATER_CHOICE);
-    auto* cap=offer.add_candidates(); cap->set_member("captain");
+    auto* other=offer.add_effects(); other->set_id("other"); other->set_benefit("+2 damage");
+    auto* cap=offer.add_candidates(); cap->set_member("captain"); cap->mutable_why()->set_text("Too far");
     auto* answer=cap->add_effects(); answer->set_id("opaque"); answer->set_reason("Needs advantage"); answer->set_state(pb::EFFECT_STATE_DEPENDS);
     cap->add_held_effects()->set_name("Ward");
     auto* guard=offer.add_candidates(); guard->set_member("guard"); guard->set_available(true);

@@ -1,5 +1,6 @@
 #include "RpgPlay.h"
 #include "RpgRollReveal.h"
+#include "RpgEffectLabels.h"
 #include "RpgPlaybackTrace.h"
 #include "RpgDescribe.h"
 
@@ -1495,8 +1496,7 @@ FString DescribeAttackPreview(const rpgwire::Declaration& action, const std::str
         if (!effects.empty()) lines.Add(heading);
         for (const auto& e : effects)
         {
-            const TCHAR* state = e.state == 1 ? TEXT("Applies") : e.state == 2 ? TEXT("Does not apply") : e.state == 3 ? TEXT("Depends") : TEXT("Unavailable");
-            lines.Add(Read(e.name) + TEXT(" · ") + state + (e.participation == 2 ? TEXT(" · later choice") : TEXT("")));
+            lines.Add(Read(e.name) + TEXT(" · ") + RpgEffectLabels::State(e.state) + RpgEffectLabels::Participation(e.participation));
             if (!e.benefit.empty()) lines.Add(Read(e.benefit));
             if (!e.reason.empty()) lines.Add(Read(e.reason));
         }
@@ -1687,6 +1687,11 @@ bool FRpgPanelAttackTest::RunTest(const FString& Parameters)
     TestTrue(TEXT("current target's bonus and base reach shown"),Play->BuildPanel().Preview.Contains(TEXT("+1d6 damage")) && Play->BuildPanel().Preview.Contains(TEXT("5 ft")));
     Play->FocusTarget(TEXT("far"));
     TestTrue(TEXT("refusal replaces bonus"),Play->BuildPanel().Preview.Contains(TEXT("Out of reach")) && !Play->BuildPanel().Preview.Contains(TEXT("+1d6 damage")));
+    Attack.effects[0].state=0; Attack.effects[0].participation=0;
+    const auto Missing=Play->BuildPanel().Preview;
+    TestTrue(TEXT("unspecified is not a rule refusal"), Missing.Contains(TEXT("Unknown effect state")) && Missing.Contains(TEXT("Unknown participation")) && !Missing.Contains(TEXT("Unavailable")));
+    Attack.effects[0].state=4; Attack.effects[0].participation=1;
+    TestTrue(TEXT("engine can explicitly answer unavailable"), Play->BuildPanel().Preview.Contains(TEXT("Unavailable")) && !Play->BuildPanel().Preview.Contains(TEXT("Unknown")));
     Play->SelectTarget(Member,TEXT("stale-weapon"));
     Play->ClickFigure(TEXT("far")); TestEqual(TEXT("refused click remains armed"),Play->ArmedVerb,1);
     TestEqual(TEXT("not sent before target"), Swings, 0);
