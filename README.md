@@ -81,6 +81,8 @@ even if two rows both read **Guard**. Click a row or a ringed figure to see
 that person's lines. The gold ring stays while you choose. Only choosing an
 available line sends **Speak**; Esc cancels. In the castle, try the Commoner.
 
+Speech appears above **Just happened** in the order the seat receives it. Hover a line to keep reading; move off to resume its eight seconds of reading time. Click it to open that exact entry in history. Reading does not pause play or send a reply.
+
 **Just happened ›** shows up to three recent outcomes;
 background patrol moves and unrelated table picks do not displace a reply.
 Select a cue to open **What happened** at that entry. Read the exchange in

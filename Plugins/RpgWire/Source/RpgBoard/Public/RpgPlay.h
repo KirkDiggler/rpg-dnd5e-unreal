@@ -45,6 +45,7 @@ struct FRpgStoryEntry
     FString Group, Who, Kind, Sentence, Words, OtherRoll;
     TOptional<FRpgStoryCheck> Check;
     bool bCue = false;
+    bool bSpeech = false; // a disclosed utterance, not narration or a check
     bool bAttackCheck = false;
 };
 

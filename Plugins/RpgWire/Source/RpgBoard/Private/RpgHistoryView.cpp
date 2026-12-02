@@ -34,7 +34,9 @@ void SRpgHistoryView::Construct(const FArguments&, APlayerController* Player)
         CueClass.Reset(LoadClass<UUserWidget>(nullptr, *Path));
     ChildSlot[SNew(SBorder).BorderImage(FCoreStyle::Get().GetBrush("WhiteBrush"))
         .BorderBackgroundColor(RpgLook::kHistoryPanel).Padding(10)
-        [SAssignNew(Body, SVerticalBox)]];
+        [SNew(SVerticalBox)
+            + SVerticalBox::Slot().AutoHeight()[SAssignNew(SpeechBox,SBox).Visibility(EVisibility::Collapsed)]
+            + SVerticalBox::Slot().AutoHeight()[SAssignNew(Body, SVerticalBox)]]];
     Rebuild();
 }
 void SRpgHistoryView::LogPreview() const
@@ -74,6 +76,8 @@ void SRpgHistoryView::Sync(TSharedPtr<const TArray<FRpgStoryEntry>> NewSource, c
     bDebugAllowed = DebugAllowed;
     if (DebugAllowed) DebugLines = Record; else { DebugLines.Reset(); bDebug = false; }
     if (Reset) { Selected = INDEX_NONE; bOpen = bDebug = false; }
+    if (Reset || bOpen) { ClearSpeech(); NextSpeech = Count; }
+    else if (SpeechIndex == INDEX_NONE) AdvanceSpeech();
     if (Reset) Recent.Reset();
     bool CuesChanged = false;
     for (int32 I = Reset ? 0 : Previous; I < Count; ++I) if ((*Source)[I].bCue)
@@ -84,8 +88,33 @@ void SRpgHistoryView::Sync(TSharedPtr<const TArray<FRpgStoryEntry>> NewSource, c
     if (Reset || ConfigChanged || RecordsChanged || (!bOpen && CuesChanged)) Rebuild();
     else if (bOpen && !bDebug) for (int32 I = Previous; I < Count; ++I) AddEntry(I);
 }
+void SRpgHistoryView::ClearSpeech()
+{
+    SpeechIndex = INDEX_NONE; bReadingSpeech = false;
+    SpeechBox->SetVisibility(EVisibility::Collapsed);
+    SpeechBox->SetContent(SNullWidget::NullWidget);
+}
+void SRpgHistoryView::AdvanceSpeech()
+{
+    while (NextSpeech < Count && !(*Source)[NextSpeech].bSpeech) ++NextSpeech;
+    if (NextSpeech == Count) { if (SpeechIndex != INDEX_NONE) ClearSpeech(); return; }
+    const int32 Index = NextSpeech++;
+    SpeechIndex = Index; bReadingSpeech = false; ReadTimeLeft = 8.f;
+    SpeechBox->SetContent(SNew(SButton).ContentPadding(8).HAlign(HAlign_Left)
+        .OnHovered_Lambda([this,Index]{ if (SpeechIndex == Index) bReadingSpeech = true; })
+        .OnUnhovered_Lambda([this,Index]{ if (SpeechIndex == Index) bReadingSpeech = false; })
+        .OnClicked_Lambda([this,Index]{ if (Index == SpeechIndex) Open(Index); return FReply::Handled(); })
+        [SNew(SBox).WidthOverride(RpgLook::kCueWidth)[Words((*Source)[Index].Sentence,17)]]);
+    SpeechBox->SetVisibility(EVisibility::Visible);
+}
+void SRpgHistoryView::Tick(const FGeometry& Geometry, double Now, float Delta)
+{
+    SCompoundWidget::Tick(Geometry,Now,Delta);
+    if (SpeechIndex != INDEX_NONE && !bReadingSpeech && (ReadTimeLeft -= Delta) <= 0.f) AdvanceSpeech();
+}
 void SRpgHistoryView::Open(int32 Entry)
 {
+    ClearSpeech(); NextSpeech = Count;
     bOpen = true; bDebug = false; Selected = Source && Source->IsValidIndex(Entry) ? Entry : INDEX_NONE;
     Rebuild();
     if (Close) FSlateApplication::Get().SetKeyboardFocus(Close);

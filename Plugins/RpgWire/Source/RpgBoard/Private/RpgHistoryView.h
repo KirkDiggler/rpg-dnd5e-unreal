@@ -4,6 +4,7 @@
 #include "RpgPlay.h"
 
 class SScrollBox;
+class SBox;
 class SVerticalBox;
 class SButton;
 class APlayerController;
@@ -16,6 +17,7 @@ public:
     void Construct(const FArguments&, APlayerController* Owner);
     void Sync(TSharedPtr<const TArray<FRpgStoryEntry>> Source, const TArray<FString>& Record, bool DebugAllowed);
     void Open(int32 Entry);
+    void Tick(const FGeometry&, double Now, float Delta) override;
     bool CloseReader();
     int32 SelectedEntry() const { return Selected; }
     int32 PreviewCount() const { return Recent.Num(); }
@@ -26,6 +28,12 @@ private:
     TWeakObjectPtr<APlayerController> Owner;
     TStrongObjectPtr<UClass> CueClass;
     TSharedPtr<SVerticalBox> Body;
+    TSharedPtr<SBox> SpeechBox; // separate from the rebuilt recent shortcuts
+    int32 SpeechIndex = INDEX_NONE, NextSpeech = 0;
+    float ReadTimeLeft = 0.f;
+    bool bReadingSpeech = false;
+    void AdvanceSpeech();
+    void ClearSpeech();
     TSharedPtr<SScrollBox> List;
     TSharedPtr<SButton> Toggle, Close;
     TArray<int32> Recent; // newest first, append indices in this seat's story
