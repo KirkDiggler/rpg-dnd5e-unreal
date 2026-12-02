@@ -52,7 +52,8 @@ not replay old attacks as new rolls. This does not synchronize witnesses’ dice
 | Hold Q / E | Rotate left / right without changing tilt |
 | Wheel | Step between the four camera levels |
 | F | Toggle following the player figure |
-| Esc | Cancel a selection, or leave when none is armed |
+| I | Pin the focused weapon offer and target without attacking |
+| Esc | Close pinned details first; otherwise cancel a selection, or leave if none is armed |
 
 | Level | Distance | Pitch | Horizontal FOV |
 | --- | ---: | ---: | ---: |

@@ -1734,14 +1734,22 @@ bool FPinnedInspectionTest::RunTest(const FString&)
     auto* Play=URpgPlay::Create(Board,Board,{},{},{}); Play->State=MakeShared<URpgPlay::FState,ESPMode::ThreadSafe>(FRpgTarget{}); Play->bReady=true;
     Play->State->Identities={{"a",{},"Guard"},{"b",{},"Guard"}};
     Board->PlaceFigure(TEXT("a"),ERpgSide::Npc,{1,0}); Board->PlaceFigure(TEXT("b"),ERpgSide::Npc,{-1,0});
-    auto& Attack=Play->State->Afforded_.declarations.emplace_back(); Attack.id="weapon1"; Attack.verb=1; Attack.available=true;
+    // Both weapons offer Guard A. Put the decoy first: matching on verb or member alone is wrong.
+    auto& Offers=Play->State->Afforded_.declarations;
+    auto& Other=Offers.emplace_back(); Other.id="weapon2"; Other.attackName="Other weapon"; Other.verb=1; Other.available=true;
+    Other.targets={{"a",{},true}};
+    auto& Attack=Offers.emplace_back(); Attack.id="weapon1"; Attack.verb=1; Attack.available=true;
     Attack.description="Strike in reach"; Attack.targets={{"a",{},true},{"b","too far",false}};
     rpgwire::ActionEffect Effect; Effect.id="feature"; Effect.name="Opening"; Effect.description="Explains the opportunity"; Effect.benefit="+1d6";
     Attack.effects={Effect}; Attack.targets[1].answers={{"feature","alone",{},3}};
     int sends=0; Play->TestAct=[&](const auto&){++sends;};
-    Play->PressVerb(1); Play->FocusTarget(TEXT("a")); Play->PinInspection(); Play->FocusTarget(TEXT("b"));
+    Play->PressVerb(1,TEXT("weapon1")); Play->FocusTarget(TEXT("a")); Play->PinInspection(); Play->FocusTarget(TEXT("b"));
     auto panel=Play->BuildPanel();
     TestTrue(TEXT("compact B, detailed A despite same name"),panel.CompactText().Contains(TEXT("too far")) && !panel.CompactText().Contains(TEXT("+1d6")) && panel.DetailsText().Contains(TEXT("+1d6")) && panel.DetailsText().Contains(TEXT("Explains the opportunity")));
+    TestFalse(TEXT("first weapon offering A cannot replace the pinned weapon"),panel.DetailsText().Contains(TEXT("Other weapon")));
+    Attack.available=false; Attack.why="not your turn";
+    panel=Play->BuildPanel(); TestTrue(TEXT("weapon refusal overrides an available candidate"),panel.PinnedInfo && !panel.PinnedInfo->bAvailable && panel.DetailsText().Contains(TEXT("not your turn")));
+    Attack.available=true; Attack.why.clear();
     Attack.targets[0].answers={{"feature","no longer applies",{},2}};
     panel=Play->BuildPanel(); TestTrue(TEXT("pinned A updates without cached benefit"),panel.DetailsText().Contains(TEXT("no longer applies")) && !panel.DetailsText().Contains(TEXT("+1d6")));
     Attack.targets.erase(Attack.targets.begin()); panel=Play->BuildPanel();
