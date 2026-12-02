@@ -32,6 +32,19 @@ bool FAbandonOnly::RunTest(const FString&)
     server.seat=server.run="old-run";server.loseAbandon=true;
     TestTrue(TEXT("clear seat and lobby confirm even a lost acknowledgement"),end());
     TestTrue(TEXT("no replacement created or started"),server.abandons==1 && server.creates==0 && server.starts==0);
+    // Even an OK acknowledgement cannot override either authoritative read.
+    struct PartialAbandon : RestartServer
+    {
+        bool keepSeat=false;
+        bool Abandon(const std::string&,std::string&) { if (keepSeat) { room.clear(); run.clear(); } else seat.clear(); return true; }
+    };
+    for (bool keepSeat : {false,true})
+    {
+        PartialAbandon partial; partial.keepSeat=keepSeat; error.clear();
+        TestFalse(keepSeat ? TEXT("remaining seat blocks success") : TEXT("remaining room blocks success"),
+            rpgwire::EndSoloRun(partial,"first-lobby","old-run","mira",error));
+        TestTrue(TEXT("partial clear explains why setup is not resumed"),!error.empty());
+    }
     return !HasAnyErrors();
 }
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FRestartSequence,"RpgWire.Lobby.RestartReconcilesTheSeatBeforeRetry",EAutomationTestFlags::EditorContext|EAutomationTestFlags::EngineFilter)

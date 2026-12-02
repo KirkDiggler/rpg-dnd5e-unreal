@@ -1,4 +1,5 @@
 #include "RpgInspection.h"
+#include "RpgEffectLabels.h"
 
 FString FRpgInspection::Format(bool bFull) const
 {
@@ -10,8 +11,7 @@ FString FRpgInspection::Format(bool bFull) const
         if (!Effects.IsEmpty()) Lines.Add(Heading);
         for (const auto& E : Effects)
         {
-            const TCHAR* State = E.State == 1 ? TEXT("Applies") : E.State == 2 ? TEXT("Does not apply") : E.State == 3 ? TEXT("Depends") : TEXT("Unavailable");
-            Lines.Add(E.Name + TEXT(" · ") + State + (E.Participation == 2 ? TEXT(" · later choice") : TEXT("")));
+            Lines.Add(E.Name + TEXT(" · ") + RpgEffectLabels::State(E.State) + RpgEffectLabels::Participation(E.Participation));
             if (!E.Benefit.IsEmpty()) Lines.Add(E.Benefit);
             if (!E.Reason.IsEmpty() && (bFull || E.Benefit.IsEmpty())) Lines.Add(E.Reason);
             if (bFull && !E.Description.IsEmpty()) Lines.Add(E.Description);

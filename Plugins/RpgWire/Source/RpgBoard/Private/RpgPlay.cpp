@@ -1717,6 +1717,11 @@ bool FRpgPanelAttackTest::RunTest(const FString& Parameters)
     TestTrue(TEXT("current target's bonus and base reach shown"),Play->BuildPanel().CompactText().Contains(TEXT("+1d6 damage")) && Play->BuildPanel().CompactText().Contains(TEXT("5 ft")));
     Play->FocusTarget(TEXT("far"));
     TestTrue(TEXT("refusal replaces bonus"),Play->BuildPanel().CompactText().Contains(TEXT("Out of reach")) && !Play->BuildPanel().CompactText().Contains(TEXT("+1d6 damage")));
+    Attack.effects[0].state=0; Attack.effects[0].participation=0;
+    const auto Missing=Play->BuildPanel().CompactText();
+    TestTrue(TEXT("unspecified is not a rule refusal"), Missing.Contains(TEXT("Unknown effect state")) && Missing.Contains(TEXT("Unknown participation")) && !Missing.Contains(TEXT("Unavailable")));
+    Attack.effects[0].state=4; Attack.effects[0].participation=1;
+    TestTrue(TEXT("engine can explicitly answer unavailable"), Play->BuildPanel().CompactText().Contains(TEXT("Unavailable")) && !Play->BuildPanel().CompactText().Contains(TEXT("Unknown")));
     Play->SelectTarget(Member,TEXT("stale-weapon"));
     Play->ClickFigure(TEXT("far")); TestEqual(TEXT("refused click remains armed"),Play->ArmedVerb,1);
     TestEqual(TEXT("not sent before target"), Swings, 0);
