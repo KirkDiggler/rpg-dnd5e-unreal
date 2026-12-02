@@ -10,6 +10,8 @@ inline constexpr float kRpgTiltMinDeg = -80.f, kRpgTiltMaxDeg = -20.f;
 inline constexpr float kRpgRotateDegPerSecond = 70.f;
 inline constexpr int32 kRpgDefaultLevel = 1;
 inline constexpr float kRollAnimationSeconds = 0.85f, kRollCardWidth = 340.f, kRollRadius = 15.f;
+inline constexpr float kShowFadeSeconds = 0.4f, kShowWordsSeconds = 2.0f;
+inline constexpr int32 kShowWordsFont = 32;
 inline constexpr float kSpeechMenuHeight = 150.f;
 inline constexpr float kTargetReferenceHeight = 900.f, kTargetMaxScale = 1.25f;
 inline constexpr int32 kTargetFont = 20;

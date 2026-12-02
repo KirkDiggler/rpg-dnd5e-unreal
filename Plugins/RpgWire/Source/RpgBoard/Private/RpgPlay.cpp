@@ -177,7 +177,9 @@ struct URpgPlay::FState
     // These read models belong to the game thread after marshal.
     TOptional<FRpgInspectionSubject> Pinned;
     FRpgRollReveal Roll;
+    FRpgShowPlayback Presentation;
     FRpgPlaybackTrace Trace;
+    TSet<FString> PresentationCovered, WithheldRelocation;
     TArray<FRpgStoryEntry> HeldHistory;
     rpgwire::Afforded Afforded_;
     FRoster Roster;
@@ -245,6 +247,13 @@ URpgPlay* URpgPlay::Create(UObject* Outer, ARpgBoard* InBoard, FStatus InStatus,
     Play->OnStatus = MoveTemp(InStatus);
     Play->OnReady = MoveTemp(InReady);
     Play->OnLeft = MoveTemp(InLeft);
+    if (IsValid(InBoard))
+    {
+        const TWeakObjectPtr<URpgPlay> Weak(Play);
+        InBoard->OnPresentationTick = [Weak](float DeltaSeconds) {
+            if (auto* Owner = Weak.Get()) Owner->TickPresentation(DeltaSeconds);
+        };
+    }
     return Play;
 }
 
@@ -428,6 +437,10 @@ void URpgPlay::Retire()
 {
     if (bLeaving || !State) return;
     State->Pinned.Reset();
+    State->Presentation.Reset();
+    State->PresentationCovered.Reset();
+    State->WithheldRelocation.Reset();
+    if (IsValid(Board)) Board->OnPresentationTick = {};
     if (IsValid(Board)) Board->SetTargetRings({}, {});
     bLeaving = true; bReady = bJoining = false;
     OnStatus = {}; OnPanel = {}; OnReady = {}; OnLeft = {};
@@ -466,6 +479,7 @@ void URpgPlay::TryReady()
     Board->MoveMarkerTo(TurnMember);
     bJoining = false;
     bReady = true;
+    TickPresentation(0.f);
     ReleaseFloor();
     RefreshView();
     RefreshBoard();
@@ -580,6 +594,9 @@ void URpgPlay::ApplySight(const TArray<FString>& Gained, const TArray<FString>& 
     for (const FString& Member : Gained)
     {
         State->LostOnWire.Remove(Member);
+        // A new sighting is the only later disclosure that can replace an
+        // endpoint deliberately withheld by a relocation act.
+        State->WithheldRelocation.Remove(Member);
         if (!FindIdentity(State->Identities, Member)) State->bReadRoster = true;
     }
     // A knowledge-only notification can withdraw placement without any regain.
@@ -681,6 +698,45 @@ void URpgPlay::AcceptStory(const rpgwire::Act& Event)
             Dest.Last().Kind + TEXT(" #") + Read(Event.id).Right(8),
             Held ? TEXT("received; held for die") : TEXT("on receipt"), Held ? TEXT("history waiting") : TEXT("history +1")});
     }
+    QueuePresentation(Event);
+}
+
+void URpgPlay::QueuePresentation(const rpgwire::Act& Event)
+{
+    if (!State || !State->Presentation.Enqueue(Event)) return;
+    if (Event.display == rpgwire::Act::Kind::FadeOut && !Event.subject.empty())
+        State->PresentationCovered.Add(Read(Event.subject));
+    TickPresentation(0.f);
+}
+
+void URpgPlay::ApplyRelocation(const FRpgShowStep& Step)
+{
+    if (!State || !IsValid(Board) || !Step.Relocation) return;
+    using End = rpgwire::Relocation::End;
+    const FString Member = Step.Member;
+    const auto& Relocation = *Step.Relocation;
+    const bool Arrives = (Relocation.end == End::Both || Relocation.end == End::Arrived) && Relocation.to.has_value();
+    if (!Arrives) State->WithheldRelocation.Add(Member);
+    else State->WithheldRelocation.Remove(Member);
+    const auto* Identity = FindIdentity(State->Identities, Member);
+    const ERpgSide Side = Identity ? SideOf(static_cast<int>(Identity->kind), !Identity->class_ref.empty(), !Identity->monster_ref.empty()) : ERpgSide::Npc;
+    Board->RelocateFigure(Member, Relocation, Side, Identity);
+}
+
+void URpgPlay::TickPresentation(float DeltaSeconds)
+{
+    if (!State || !bReady || bLeaving || !IsValid(Board)) return;
+    const FRpgShowFrame Before = State->Presentation.Frame();
+    const TArray<FRpgShowStep> Finished = State->Presentation.Tick(DeltaSeconds, RpgLook::kShowFadeSeconds, RpgLook::kShowWordsSeconds,
+        [this](const FRpgShowStep& Step) { ApplyRelocation(Step); });
+    for (const FRpgShowStep& Step : Finished)
+    {
+        if (Step.Kind != ERpgShowStep::FadeIn || Step.Member.IsEmpty()) continue;
+        State->PresentationCovered.Remove(Step.Member);
+        if (!State->WithheldRelocation.Contains(Step.Member)) ShowObservation(Step.Member);
+    }
+    if (Before != State->Presentation.Frame() || !Finished.IsEmpty())
+        if (OnPanel) OnPanel(BuildPanel());
 }
 
 void URpgPlay::QueueFloor(const FString& Id, TArray<FIntPoint> Cells)
@@ -1057,6 +1113,10 @@ void URpgPlay::Leave()
 {
     if (!CanAct(TEXT("exit"))) return;
     bLeaving = true;
+    State->Presentation.Reset();
+    State->PresentationCovered.Reset();
+    State->WithheldRelocation.Reset();
+    if (IsValid(Board)) Board->OnPresentationTick = {};
     const auto Active = State;
     const TWeakObjectPtr<URpgPlay> Weak(this);
     UE_LOG(LogRpgPlay, Display, TEXT("VERB exit %s"), *Read(Active->Options.member));
@@ -1111,6 +1171,8 @@ void URpgPlay::PublishStatus()
 
 void URpgPlay::BeginDestroy()
 {
+    if (IsValid(Board)) Board->OnPresentationTick = {};
+    if (State) { State->Presentation.Reset(); State->PresentationCovered.Reset(); State->WithheldRelocation.Reset(); }
     if (!bLeaving && State && State->Story) State->Story->Stop();
     if (!bLeaving && State && State->Stream)
     {
@@ -1179,6 +1241,7 @@ void URpgPlay::ApplyObservedStanding(const FString& Id)
 
 void URpgPlay::ShowObservation(const FString& Id)
 {
+    if (State->PresentationCovered.Contains(Id) || State->WithheldRelocation.Contains(Id)) return;
     const auto* Seen = State->Observed.Find(Id);
     if (!Seen) return; // roster alone is neither a gain nor a withdrawal
     if (!Seen->has_position)
@@ -1462,6 +1525,69 @@ bool FRpgShadowLayoutTest::RunTest(const FString& Parameters)
     World->DestroyWorld(false);
     return !HasAnyErrors();
 }
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FRpgMarchPresentationTest, "RpgClient.RpgBoard.Show.LiveMarchCoversWordsRelocatesAndRestores",
+    EAutomationTestFlags::EditorContext|EAutomationTestFlags::EngineFilter)
+bool FRpgMarchPresentationTest::RunTest(const FString&)
+{
+    UWorld* World = UWorld::CreateWorld(EWorldType::Game, false);
+    auto* Board = World->SpawnActor<ARpgBoard>();
+    auto* Play = URpgPlay::Create(Board, Board, {}, {}, {});
+    Play->State = MakeShared<URpgPlay::FState, ESPMode::ThreadSafe>(FRpgTarget{{},{},TEXT("observer"),{}});
+    Play->State->Identities = {{"observer",rpgwire::Member::Kind::Player,"Observer"}, {"mover",rpgwire::Member::Kind::Player,"Mover"}};
+    Play->State->Afforded_ = {1,{}};
+    Play->bReady = true;
+    Board->SetFocus(TEXT("observer"));
+    Board->PlaceFigure(TEXT("observer"), ERpgSide::Player, {0,0});
+    Board->PlaceFigure(TEXT("mover"), ERpgSide::Player, {-3,4});
+    Board->Cells.Add(TEXT("observer"), {0,0});
+    Board->Cells.Add(TEXT("mover"), {-3,4});
+
+    auto Show = [](rpgwire::Act::Kind Kind, const char* Member, const char* Words = "") {
+        rpgwire::Act Act; Act.display=Kind; Act.subject=Member; Act.words=Words; return Act;
+    };
+    auto Move = Show(rpgwire::Act::Kind::Relocate,"mover");
+    Move.relocation.emplace(); Move.relocation->end=rpgwire::Relocation::End::Both;
+    Move.relocation->from.emplace(-3.,4.); Move.relocation->to.emplace(-9.,10.);
+    Play->AcceptStory(Show(rpgwire::Act::Kind::FadeOut,"mover"));
+    Play->AcceptStory(Show(rpgwire::Act::Kind::ScreenWords,"mover","The guards march you to the cells."));
+    Play->AcceptStory(Move);
+    Play->AcceptStory(Show(rpgwire::Act::Kind::FadeIn,"mover"));
+
+    Board->Tick(.2f);
+    TestTrue(TEXT("the actual viewport model fades before words"), Play->BuildPanel().Presentation.Fade > 0.f && !Play->BuildPanel().Presentation.bWords);
+    Board->Tick(.2f);
+    const auto Words = Play->BuildPanel().Presentation;
+    TestTrue(TEXT("the authored words, not guard speech, hold on black"), Words.Fade == 1.f && Words.bWords && Words.Words == TEXT("The guards march you to the cells."));
+    TestTrue(TEXT("the mover still stands at the disclosed departure while the words read"), Board->CellOf(TEXT("mover")) && *Board->CellOf(TEXT("mover")) == FIntPoint(-3,4));
+    Board->Tick(2.f);
+    const auto* Relocated = Board->Figures.FindRef(TEXT("mover")).Get();
+    TestTrue(TEXT("one named mover is relocated directly, never walked through tiles"), Relocated && !Board->Playing.Contains(TEXT("mover")) &&
+        Board->CellOf(TEXT("mover")) && *Board->CellOf(TEXT("mover")) == FIntPoint(-9,10) &&
+        FVector2D(Relocated->GetActorLocation()).Equals(CentreOf({-9,10}),.01));
+    TestTrue(TEXT("ordinary controls remain offered during local playback"), Play->BuildPanel().Verbs.Num() == 1 && Play->BuildPanel().Verbs[0].Label == TEXT("Wait"));
+    Board->Tick(.4f);
+    TestTrue(TEXT("the normal view returns after fade in"), Play->BuildPanel().Presentation.Fade == 0.f && !Play->BuildPanel().Presentation.bWords);
+
+    auto OldWords = Show(rpgwire::Act::Kind::ScreenWords,"mover","Already happened."); OldWords.catch_up=true;
+    auto OldMove = Move; OldMove.catch_up=true;
+    Play->AcceptStory(OldWords); Play->AcceptStory(OldMove); Board->Tick(3.f);
+    TestTrue(TEXT("retained acts stay available as history without reopening the screen or backdating the mover"),
+        Play->BuildPanel().Presentation.Fade == 0.f && Board->CellOf(TEXT("mover")) && *Board->CellOf(TEXT("mover")) == FIntPoint(-9,10) &&
+        Play->History->ContainsByPredicate([](const FRpgStoryEntry& Row) { return Row.Sentence == TEXT("Already happened.") && Row.bCatchUp; }));
+
+    auto Left = Show(rpgwire::Act::Kind::Relocate,"mover"); Left.relocation.emplace(); Left.relocation->end=rpgwire::Relocation::End::Left; Left.relocation->from.emplace(-9.,10.);
+    Play->AcceptStory(Left); Board->Tick(0.f);
+    TestTrue(TEXT("a left observer learns no destination and the unrelated observer remains"), !Board->CellOf(TEXT("mover")) && Board->CellOf(TEXT("observer")) && *Board->CellOf(TEXT("observer")) == FIntPoint(0,0));
+    auto Arrived = Show(rpgwire::Act::Kind::Relocate,"mover"); Arrived.relocation.emplace(); Arrived.relocation->end=rpgwire::Relocation::End::Arrived; Arrived.relocation->to.emplace(-2.,7.);
+    Play->AcceptStory(Arrived); Board->Tick(0.f);
+    TestTrue(TEXT("an arrival restores only its named mover at its disclosed endpoint"), Board->CellOf(TEXT("mover")) && *Board->CellOf(TEXT("mover")) == FIntPoint(-2,7));
+    auto Missing = Show(rpgwire::Act::Kind::Relocate,"mover"); Missing.relocation.emplace(); Missing.relocation->end=rpgwire::Relocation::End::Arrived;
+    Play->AcceptStory(Missing); Board->Tick(0.f);
+    TestTrue(TEXT("a missing endpoint is not guessed as origin"), !Board->CellOf(TEXT("mover")) && Board->CellOf(TEXT("observer")) && *Board->CellOf(TEXT("observer")) == FIntPoint(0,0));
+    World->DestroyWorld(false);
+    return !HasAnyErrors();
+}
 #endif
 
 namespace
@@ -1535,6 +1661,7 @@ FRpgPanelModel URpgPlay::BuildPanel() const
     auto Model = MakePanel(State->Afforded_, TurnMember, Read(State->Options.member), State->Standing, Record, WaitReason);
     Model.History = History;
     Model.Roll = State->Roll.Card;
+    Model.Presentation = State->Presentation.Frame();
     Model.Restart = RestartPrompt.Stage; Model.RestartError = RestartError;
     if (!IsValid(Board) || bLeaving) return Model;
     if (bReady && !bActing && !RestartPrompt.BlocksPlay())

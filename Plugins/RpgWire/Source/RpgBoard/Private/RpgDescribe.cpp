@@ -58,6 +58,13 @@ FString DescribeAct(const rpgwire::Act& Event, const FRpgPanelModel&)
         case Kind::Attack: Line = Frame(Frame(Subject, TEXT("strikes")), Target); break;
         case Kind::Fall: Line = Frame(Subject, TEXT("falls")); break;
         case Kind::Join: Line = Frame(Subject, TEXT("joins")); break;
+        case Kind::ScreenWords: Line = EventString(Event.words); break;
+        case Kind::Relocate:
+            Line = !Event.words.empty() ? EventString(Event.words) : Frame(Subject, TEXT("relocates"));
+            break;
+        case Kind::FadeOut:
+        case Kind::FadeIn:
+            break; // a transition has no history sentence of its own
         default: Line = Frame(Subject, Verb); break;
     }
     if (!Line.IsEmpty() && !Event.roll_line.empty()) Line += TEXT(" · ") + EventString(Event.roll_line);
@@ -86,6 +93,8 @@ void AppendEvent(TArray<FRpgStoryEntry>& Entries, const rpgwire::Act& Event, con
     if (Row.Who.IsEmpty()) Row.Who = TEXT("Someone");
     using K = rpgwire::Act::Kind;
     Row.Kind = Event.display == K::Speech ? TEXT("Speech") : Event.display == K::Answer ? TEXT("Answer") : EventString(Event.verb);
+    if (Event.display == K::ScreenWords) Row.Kind = TEXT("Screen words");
+    if (Event.display == K::Relocate) Row.Kind = TEXT("Relocation");
     if (Row.Kind.IsEmpty()) Row.Kind = Event.display == K::Join ? TEXT("Join") : TEXT("Event");
     if (Event.display == K::Attack && !Event.detail.empty())
     {
@@ -103,7 +112,8 @@ void AppendEvent(TArray<FRpgStoryEntry>& Entries, const rpgwire::Act& Event, con
         Row.ReplyMember = EventString(Event.subject);
     // A world round can deliver dozens of patrol moves and table picks after one reply.
     // They stay in the reader. Only foreground outcomes compete for its three shortcuts.
-    Row.bCue = Event.display == K::Speech || ((Event.display == K::Answer || Event.display == K::Narration) && Event.verb == "speak") ||
+    Row.bCue = Event.display == K::Speech || Event.display == K::ScreenWords || Event.display == K::Relocate ||
+        ((Event.display == K::Answer || Event.display == K::Narration) && Event.verb == "speak") ||
         Event.display == K::Attack || Event.display == K::Door || Event.display == K::Hold ||
         (!Viewer.IsEmpty() && EventString(Event.subject) == Viewer && Event.display != K::Join);
     if (!Event.check) Row.OtherRoll = EventString(Event.roll_line);

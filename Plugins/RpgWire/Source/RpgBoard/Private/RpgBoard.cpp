@@ -24,6 +24,7 @@
 #include "Components/SkeletalMeshComponent.h"
 #include "ProceduralMeshComponent.h"
 #include "RpgPlay.h"
+#include "RpgSession.h"
 #include "Serialization/JsonSerializer.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
@@ -87,6 +88,21 @@ namespace
     FVector At(const FIntPoint& Cell, double Z)
     {
         return FVector(CentreOf(Cell), Z);
+    }
+
+    FVector At(const rpgwire::Relocation::Position& Position, double Z)
+    {
+        constexpr double Sqrt3 = 1.7320508075688772;
+        return FVector(Sqrt3 * 100.0 * (Position.first + Position.second / 2.0), 150.0 * Position.second, Z);
+    }
+
+    bool ReadCell(const rpgwire::Relocation::Position& Position, FIntPoint& Cell)
+    {
+        const int32 X = FMath::RoundToInt(Position.first);
+        const int32 Y = FMath::RoundToInt(Position.second);
+        if (!FMath::IsNearlyEqual(Position.first, static_cast<double>(X)) || !FMath::IsNearlyEqual(Position.second, static_cast<double>(Y))) return false;
+        Cell = {X,Y};
+        return true;
     }
 
     struct FShape
@@ -459,6 +475,41 @@ void ARpgBoard::SetObservedCell(const FString& Member, const FIntPoint& Cell)
     if (auto* Figure = Figures.FindRef(Member).Get()) Figure->SetActorLocation(At(Cell, Figure->GetActorLocation().Z));
 }
 
+void ARpgBoard::RelocateFigure(const FString& Member, const rpgwire::Relocation& Relocation, ERpgSide Side, const rpgwire::Member* Identity)
+{
+    using End = rpgwire::Relocation::End;
+    if (Relocation.end != End::Both && Relocation.end != End::Left && Relocation.end != End::Arrived) return;
+    // The endpoints describe a cut, not a path. A missing arrival is never
+    // the origin: withdraw the stale body rather than drawing a destination.
+    const bool Arrives = (Relocation.end == End::Both || Relocation.end == End::Arrived) && Relocation.to.has_value();
+    StopMotion(Member);
+    ClearShadow(Member);
+    if (!Arrives)
+    {
+        RemoveFigure(Member);
+        Cells.Remove(Member);
+        return;
+    }
+
+    const auto& To = *Relocation.to;
+    FIntPoint Cell;
+    const bool OnCell = ReadCell(To, Cell);
+    if (!HasFigure(Member))
+    {
+        // A relocation identifies one existing member; it is not permission
+        // to invent an appearance for an identity the seat has never learned.
+        if (!Identity) return;
+        PlaceFigure(Member, Side, OnCell ? Cell : FIntPoint::ZeroValue, Identity);
+    }
+    AActor* Figure = Figures.FindRef(Member);
+    if (!IsValid(Figure)) return;
+    Figure->SetActorLocation(At(To, Figure->GetActorLocation().Z));
+    if (OnCell) Cells.Add(Member, Cell);
+    else Cells.Remove(Member);
+    UpdateMarker();
+    PositionTargetRings();
+}
+
 void ARpgBoard::StopMotion(const FString& Member)
 {
     Playing.Remove(Member);
@@ -716,6 +767,7 @@ void ARpgBoard::Tick(float DeltaSeconds)
     UpdateMarker();
     PositionTargetRings();
     TickCamera(DeltaSeconds);
+    if (OnPresentationTick) OnPresentationTick(DeltaSeconds);
 }
 
 const FIntPoint* ARpgBoard::CellOf(const FString& Member) const { return Cells.Find(Member); }

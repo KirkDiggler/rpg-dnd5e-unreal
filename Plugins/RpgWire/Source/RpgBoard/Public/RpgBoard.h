@@ -8,7 +8,7 @@
 class ACameraActor;
 class FRpgManifest;
 class FRpgCameraState;
-namespace rpgwire { struct Member; }
+namespace rpgwire { struct Member; struct Relocation; }
 class UProceduralMeshComponent;
 
 enum class ERpgSide : uint8 { Player, Npc, Monster };
@@ -69,6 +69,7 @@ private:
     friend class FOneRollRevealTest;
     friend class FRpgPatrolLandingTest;
     friend class FRpgFloorLandingsTest;
+    friend class FRpgMarchPresentationTest;
     TSharedPtr<const FRpgManifest> Manifest;
     void PlaceFigure(const FString& Member, ERpgSide Side, const FIntPoint& Cell, const rpgwire::Member* Identity);
     AActor* SpawnNative(UClass* Class, const FVector& Location) const;
@@ -97,6 +98,7 @@ private:
     void BeginMotion(const FMotionStep& Step);
     void StopMotion(const FString& Member);
     void SetObservedCell(const FString& Member, const FIntPoint& Cell);
+    void RelocateFigure(const FString& Member, const rpgwire::Relocation& Relocation, ERpgSide Side, const rpgwire::Member* Identity);
     // Local playback ordinals, never wire cursors. Advance only on a completed
     // seated player's transform. Callbacks run outside Playing iteration.
     uint64 WalkQueued = 0, WalkLanded = 0;
@@ -109,6 +111,7 @@ private:
     FString Marked;
     TArray<FMotionStep> Waiting;
     TMap<FString, FMotion> Playing;
+    TFunction<void(float)> OnPresentationTick;
     UPROPERTY() TObjectPtr<UProceduralMeshComponent> Floor;
     UPROPERTY() TObjectPtr<ACameraActor> ViewCamera;
     UPROPERTY() TObjectPtr<AActor> Marker;

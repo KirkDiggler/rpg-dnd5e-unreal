@@ -4,6 +4,7 @@
 #include "UObject/Object.h"
 #include "RpgRestartPrompt.h"
 #include "RpgInspection.h"
+#include "RpgShow.h"
 #include "RpgPlay.generated.h"
 
 RPGBOARD_API DECLARE_LOG_CATEGORY_EXTERN(LogRpgPlay, Log, All);
@@ -99,6 +100,7 @@ struct FRpgPanelModel
     ERpgRestart Restart = ERpgRestart::Hidden;
     FString RestartError;
     FRpgRollCard Roll;
+    FRpgShowFrame Presentation;
 };
 
 struct RPGBOARD_API FRpgTarget
@@ -170,6 +172,9 @@ private:
     friend class FInspectorFloorTest;
     uint64 BeginRoll(const FString& Target);
     void AcceptStory(const rpgwire::Act& Event);
+    void QueuePresentation(const rpgwire::Act& Event);
+    void TickPresentation(float DeltaSeconds);
+    void ApplyRelocation(const FRpgShowStep& Step);
     void ApplyObservedStanding(const FString& Id);
     friend class FRpgFloorLandingsTest;
     void AcceptViewRead(const FString& Ahead, uint64 Boundary, FViewFrame Frame);
@@ -192,6 +197,7 @@ private:
     void AddRecord(const FString& Line);
     FRpgPanelModel BuildPanel() const;
 #if WITH_DEV_AUTOMATION_TESTS
+    friend class FRpgMarchPresentationTest;
     friend class FTwoSayTargetsTest;
     friend class FTargetRingsTest;
     friend class FRpgPanelAttackTest;

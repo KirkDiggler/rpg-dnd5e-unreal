@@ -70,6 +70,7 @@ void ARpgHud::SetPlay(URpgPlay* InPlay)
 
 void ARpgHud::SetPanel(const FRpgPanelModel& Model)
 {
+    Presentation = Model.Presentation;
     Panel = MakeShared<FRpgPanelModel>(Model);
     if (!GEngine || !GEngine->GameViewport || !FApp::CanEverRender())
     {
@@ -120,6 +121,7 @@ void ARpgHud::MarkTargetRow(FString Member, bool Keyboard, bool Entering)
 
 void ARpgHud::RebuildWidgets(const FRpgPanelModel& Model)
 {
+    Presentation = Model.Presentation;
     if (!Root) Root = SNew(SOverlay).Visibility(EVisibility::SelfHitTestInvisible);
     if (!Rows)
     {
@@ -173,6 +175,21 @@ void ARpgHud::RebuildWidgets(const FRpgPanelModel& Model)
     UE_LOG(LogRpgPlay, Display, TEXT("PANEL scale=%.2f"), Scale);
     if (!HistoryView) Root->AddSlot().HAlign(HAlign_Left).VAlign(VAlign_Top).Padding(18,70,18,0)
         [SAssignNew(HistoryView, SRpgHistoryView)];
+    if (!ScreenOverlay)
+        Root->AddSlot().HAlign(HAlign_Fill).VAlign(VAlign_Fill)
+        [SAssignNew(ScreenOverlay,SBorder)
+            .Visibility(EVisibility::Collapsed)
+            .BorderImage(FCoreStyle::Get().GetBrush("WhiteBrush"))
+            .Padding(80.f)
+            [SNew(SBox).HAlign(HAlign_Center).VAlign(VAlign_Center)
+                [SAssignNew(ScreenWords,STextBlock)
+                    .Font(FCoreStyle::GetDefaultFontStyle("Bold", RpgLook::kShowWordsFont))
+                    .Justification(ETextJustify::Center)
+                    .ColorAndOpacity(FLinearColor::White)
+                    .AutoWrapText(true)]]];
+    ScreenOverlay->SetVisibility(Presentation.Fade > 0.f || Presentation.bWords ? EVisibility::HitTestInvisible : EVisibility::Collapsed);
+    ScreenOverlay->SetBorderBackgroundColor(FLinearColor(0.f,0.f,0.f,Presentation.Fade));
+    ScreenWords->SetText(Presentation.bWords ? FText::FromString(Presentation.Words) : FText::GetEmpty());
     bRecordVisible = ShowRecord();
     HistoryView->OnReply = [Weak=Play](const FString& Member){ if (auto* P=Weak.Get()) P->OpenReply(Member); };
     HistoryView->Sync(Model.History, Model.Record, bRecordVisible, Model.ReplyMembers);
@@ -369,6 +386,7 @@ void ARpgHud::EndPlay(const EEndPlayReason::Type Reason)
     ClearLobby();
     Root.Reset();
     Rows.Reset(); PreviewBox.Reset(); PreviewText.Reset(); DetailsBox.Reset(); DetailsText.Reset();
+    ScreenOverlay.Reset(); ScreenWords.Reset(); Presentation = {};
     HistoryView.Reset();
     Bar.Reset();
     Buttons.Reset();
@@ -440,6 +458,24 @@ bool FCommitRightTest::RunTest(const FString& Parameters)
         TestTrue(TEXT("commit button is last in the bar"), Children->Num() == 3 &&
             &Children->GetChildAt(2).Get() == Hud->Buttons.Last().Value.Get() && Hud->Buttons.Last().Key == Commit.Label);
     }
+    World->DestroyWorld(false);
+    return !HasAnyErrors();
+}
+
+RPG_HUD_TEST(FRpgScreenViewportTest, "AuthoredWordsCoverTheViewportWithoutTakingControls")
+bool FRpgScreenViewportTest::RunTest(const FString&)
+{
+    UWorld* World = UWorld::CreateWorld(EWorldType::Game, false);
+    auto* Hud = World->SpawnActor<ARpgHud>();
+    FRpgPanelModel Model;
+    Model.Presentation.Fade = 1.f;
+    Model.Presentation.bWords = true;
+    Model.Presentation.Words = TEXT("The guards march you to the cells.");
+    Model.Verbs = {{URpgPlay::WaitVerb, TEXT("Wait"), true, {}, true}};
+    Hud->RebuildWidgets(Model);
+    TestTrue(TEXT("the authored cue has a full-screen Slate cover"), Hud->ScreenOverlay.IsValid() && Hud->ScreenOverlay->GetVisibility().IsVisible() && !Hud->ScreenOverlay->GetVisibility().IsHitTestVisible());
+    TestEqual(TEXT("the viewport preserves the exact authored words"), Hud->ScreenWords->GetText().ToString(), Model.Presentation.Words);
+    TestTrue(TEXT("the normal controls remain below the non-interactive cover"), Hud->Bar.IsValid() && Hud->Buttons.ContainsByPredicate([](const auto& Pair) { return Pair.Key == TEXT("Wait") && Pair.Value->IsEnabled(); }));
     World->DestroyWorld(false);
     return !HasAnyErrors();
 }
