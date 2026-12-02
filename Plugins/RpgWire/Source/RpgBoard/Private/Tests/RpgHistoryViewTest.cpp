@@ -5,6 +5,7 @@
 #include "Input/Events.h"
 #include "Misc/AutomationTest.h"
 #include "Widgets/Input/SButton.h"
+#include "Widgets/Text/STextBlock.h"
 
 namespace
 {
@@ -35,6 +36,42 @@ bool FRecentCueTest::RunTest(const FString&)
     TestEqual(TEXT("reply selected by append identity"), View->SelectedEntry(), 1);
     Act.subject = "me"; AppendEvent(*Entries, Act, TEXT("me")); View->Sync(Entries, {}, false);
     return TestEqual(TEXT("reader stays put on arrival"), View->SelectedEntry(), 1) && !HasAnyErrors();
+}
+// Find a button by the actual words it renders, not a log of a model row.
+static TSharedPtr<SButton> SpokenButton(SWidget& Widget, const FString& Line, TSharedPtr<SButton> Parent = {})
+{
+    if (Widget.GetVisibility() == EVisibility::Collapsed) return {};
+    if (Widget.GetType() == TEXT("SButton")) Parent = StaticCastSharedRef<SButton>(Widget.AsShared());
+    if (Widget.GetType() == TEXT("STextBlock") && StaticCastSharedRef<STextBlock>(Widget.AsShared())->GetText().ToString().Contains(Line)) return Parent;
+    if (auto* Children = Widget.GetChildren()) for (int I=0; I<Children->Num(); ++I)
+        if (auto Found = SpokenButton(*Children->GetChildAt(I), Line, Parent)) return Found;
+    return {};
+}
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FReadSpeechToast,"RpgClient.RpgBoard.Panel.ReadSpeechWhileAnotherGuardSpeaks",EAutomationTestFlags::EditorContext|EAutomationTestFlags::EngineFilter)
+bool FReadSpeechToast::RunTest(const FString&)
+{
+    auto View = SNew(SRpgHistoryView, nullptr);
+    auto Rows = MakeShared<TArray<FRpgStoryEntry>>();
+    rpgwire::Act Act; Act.display = rpgwire::Act::Kind::Speech; Act.subject_name="Guard";
+    auto Say = [&](const char* Line) { Act.words=Line; AppendEvent(*Rows,Act,TEXT("me")); View->Sync(Rows,{},false); };
+    Say("Old words"); // already present in the history bound to the view
+    TestFalse(TEXT("old snapshot is not a new toast"),SpokenButton(*View,TEXT("Old words")).IsValid());
+    Act.catch_up=true; Say("Replayed after binding");
+    TestFalse(TEXT("replayed speech stays out of live toast queue"),SpokenButton(*View,TEXT("Replayed after binding")).IsValid());
+    TestTrue(TEXT("replayed words retained in history"),Rows->Last().Sentence.Contains(TEXT("Replayed after binding")));
+    Act.catch_up=false; Say("State your business"); auto First=SpokenButton(*View,TEXT("State your business"));
+    if (!TestTrue(TEXT("actual spoken words on a readable button"),First.IsValid())) return false;
+    First->OnMouseEnter({},FPointerEvent()); Say("Keep to the road");
+    View->Tick({},100.,60.f);
+    TestTrue(TEXT("hover preserves the same widget across arrivals and timeout"),SpokenButton(*View,TEXT("State your business"))==First);
+    First->OnMouseLeave(FPointerEvent()); View->Tick({},101.,0.1f);
+    TestTrue(TEXT("leaving resumes, not instantly overdue"),SpokenButton(*View,TEXT("State your business"))==First);
+    View->Tick({},200.,60.f); auto Next=SpokenButton(*View,TEXT("Keep to the road"));
+    if (!TestTrue(TEXT("next speech gets its turn"),Next.IsValid())) return false;
+    Say("Third guard, same name"); // newer than the clicked line
+    Next->SimulateClick(); TestEqual(TEXT("details belong to the clicked line"),View->SelectedEntry(),3);
+    View->Sync(MakeShared<TArray<FRpgStoryEntry>>(),{},false);
+    return TestFalse(TEXT("no old speech on seat reset"),SpokenButton(*View,TEXT("Keep to the road")).IsValid()) && !HasAnyErrors();
 }
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FLocalEscapeTest,"RpgClient.RpgBoard.Panel.ReaderEscapeIsLocal",EAutomationTestFlags::EditorContext|EAutomationTestFlags::EngineFilter)
 bool FLocalEscapeTest::RunTest(const FString&)
