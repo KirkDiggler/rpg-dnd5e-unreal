@@ -172,7 +172,7 @@ void ARpgHud::RebuildWidgets(const FRpgPanelModel& Model)
     DetailsText->SetFont(TargetFont); DetailsText->SetText(FText::FromString(Model.DetailsText()));
     UE_LOG(LogRpgPlay, Display, TEXT("PANEL scale=%.2f"), Scale);
     if (!HistoryView) Root->AddSlot().HAlign(HAlign_Left).VAlign(VAlign_Top).Padding(18,70,18,0)
-        [SAssignNew(HistoryView, SRpgHistoryView, GetOwningPlayerController())];
+        [SAssignNew(HistoryView, SRpgHistoryView)];
     bRecordVisible = ShowRecord();
     HistoryView->OnReply = [Weak=Play](const FString& Member){ if (auto* P=Weak.Get()) P->OpenReply(Member); };
     HistoryView->Sync(Model.History, Model.Record, bRecordVisible, Model.ReplyMembers);
