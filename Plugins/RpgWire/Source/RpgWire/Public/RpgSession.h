@@ -187,10 +187,18 @@ struct FloorDiscovery
     bool IsOwn(const std::string& seat) const { return !seat.empty() && observer == seat && via.empty(); }
 };
 
+struct Relocation
+{
+    enum class End { Unknown, Both, Left, Arrived };
+    End end = End::Unknown;
+    using Position = std::pair<double, double>;
+    std::optional<Position> from, to; // missing is not the origin
+};
+
 // One act addressed to the seated reader. Names come only from its roster.
 struct Act
 {
-    enum class Kind { Other, Walk, Attack, Speech, Answer, Narration, Temper, Door, Hold, Stay, Join, Fall };
+    enum class Kind { Other, Walk, Attack, Speech, Answer, Narration, Temper, Door, Hold, Stay, Join, Fall, FadeOut, ScreenWords, FadeIn, Relocate };
     std::string id;
     std::uint64_t at = 0;
     std::string act;
@@ -202,6 +210,7 @@ struct Act
     std::string words, roll_line, text;
     std::optional<StoryCheck> check;
     std::optional<FloorDiscovery> floor;
+    std::optional<Relocation> relocation;
     std::optional<int> damage;
     int kind = 0; // generated oneof case, for diagnostics
     Kind display = Kind::Other;

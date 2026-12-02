@@ -241,7 +241,42 @@ void ReadAct(const v2::Act& wire, Act& out, const std::vector<Member>& roster)
             out.subject = wire.state().party().id();
             if (wire.state().change() == v2::STATE_KIND_DOWNED) out.display = Act::Kind::Fall;
             break;
-        case v2::Act::kRelocate: out.subject = wire.relocate().mover().id(); break;
+        case v2::Act::kShow:
+        {
+            const auto& show = wire.show();
+            out.subject = show.member().id();
+            out.detail = show.cause();
+            switch (show.show())
+            {
+                case v2::SHOW_KIND_FADE_OUT: out.display = Act::Kind::FadeOut; break;
+                case v2::SHOW_KIND_WORDS: out.display = Act::Kind::ScreenWords; out.words = show.words(); break;
+                case v2::SHOW_KIND_FADE_IN: out.display = Act::Kind::FadeIn; break;
+                default: break;
+            }
+            break;
+        }
+        case v2::Act::kRelocate:
+        {
+            const auto& move = wire.relocate();
+            out.display = Act::Kind::Relocate;
+            out.subject = move.mover().id();
+            out.words = move.words();
+            out.detail = move.cause();
+            auto& relocation = out.relocation.emplace();
+            using End = Relocation::End;
+            switch (move.end())
+            {
+                case v2::RELOCATE_END_BOTH: relocation.end = End::Both; break;
+                case v2::RELOCATE_END_LEFT: relocation.end = End::Left; break;
+                case v2::RELOCATE_END_ARRIVED: relocation.end = End::Arrived; break;
+                default: break;
+            }
+            if ((relocation.end == End::Left || relocation.end == End::Both) && move.has_from())
+                relocation.from.emplace(move.from().x(), move.from().y());
+            if ((relocation.end == End::Arrived || relocation.end == End::Both) && move.has_to())
+                relocation.to.emplace(move.to().x(), move.to().y());
+            break;
+        }
         case v2::Act::kBarred: out.subject = wire.barred().mover().id(); break;
         case v2::Act::kInteract: out.subject = wire.interact().actor().id(); break;
         default: break; // the retired speak body no longer carries player speech

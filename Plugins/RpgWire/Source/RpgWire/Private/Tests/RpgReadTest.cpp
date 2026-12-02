@@ -125,6 +125,38 @@ namespace story = dnd5e::api::session::v1alpha2;
     IMPLEMENT_SIMPLE_AUTOMATION_TEST(Class, "RpgWire.Read." Name, \
         EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
 
+RPG_ACT_READ_TEST(FMarchRead, "ScreenWordsAndRelocationBelongToTheDeliveredSeat")
+bool FMarchRead::RunTest(const FString&)
+{
+    story::Act wire;
+    auto* show = wire.mutable_show();
+    show->mutable_member()->set_id("bard"); show->set_show(story::SHOW_KIND_WORDS);
+    show->set_words("The guards march you to the cells.");
+    rpgwire::Act out; rpgwire::ReadAct(wire, out);
+    TestTrue(TEXT("screen words retain recipient and exact text"), out.subject == "bard" && out.words == show->words());
+    using Kind = rpgwire::Act::Kind;
+    TestTrue(TEXT("screen words are a distinct cue"), out.display == Kind::ScreenWords);
+    show->set_show(story::SHOW_KIND_FADE_OUT); rpgwire::ReadAct(wire, out);
+    TestTrue(TEXT("fade out is not words"), out.display == Kind::FadeOut && out.words.empty());
+    show->set_show(story::SHOW_KIND_FADE_IN); rpgwire::ReadAct(wire, out);
+    TestTrue(TEXT("return to the scene"), out.display == Kind::FadeIn);
+    auto* move = wire.mutable_relocate(); move->mutable_mover()->set_id("bard");
+    move->set_end(story::RELOCATE_END_BOTH); move->set_words("A distant tower.");
+    move->mutable_from()->set_y(4); move->mutable_to()->set_x(-9);
+    rpgwire::ReadAct(wire, out);
+    TestTrue(TEXT("a standalone relocation can carry the mover's own words"), out.subject == "bard" && out.words == move->words());
+    using End = rpgwire::Relocation::End;
+    using Pos = rpgwire::Relocation::Position;
+    TestTrue(TEXT("both disclosed cells, not a walk"), out.display == Kind::Relocate && out.relocation && out.relocation->end == End::Both && out.relocation->from == Pos(0,4) && out.relocation->to == Pos(-9,0));
+    move->set_end(story::RELOCATE_END_LEFT); move->clear_words(); rpgwire::ReadAct(wire, out);
+    TestTrue(TEXT("left discloses no destination"), out.relocation && out.relocation->end == End::Left && out.relocation->from == Pos(0,4) && !out.relocation->to && out.words.empty());
+    move->set_end(story::RELOCATE_END_ARRIVED); move->clear_from(); move->mutable_to()->Clear(); rpgwire::ReadAct(wire, out);
+    TestTrue(TEXT("arrived at origin, departure unknown"), out.relocation && out.relocation->end == End::Arrived && !out.relocation->from && out.relocation->to == Pos(0,0));
+    move->clear_to(); rpgwire::ReadAct(wire, out);
+    TestTrue(TEXT("a missing destination is not the origin"), out.relocation && !out.relocation->to);
+    return !HasAnyErrors();
+}
+
 template<class T>
 static bool HasSpeechCheck(const T& act)
 {
