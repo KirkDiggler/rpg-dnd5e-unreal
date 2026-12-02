@@ -483,6 +483,13 @@ void ARpgHud::SetLobby(URpgLobby* Lobby, const FRpgLobbyModel& Model)
     case ERpgLobbyScreen::Characters:
         LobbyRectName = TEXT("character");
         Add(Label(TEXT("CHARACTER SELECT")));
+        if (Model.bConfirmAbandon)
+        {
+            Add(Label(TEXT("End this solo encounter? You keep your character and can choose another dungeon.")));
+            Add(Action(TEXT("Keep run"), [](URpgLobby& Owner) { Owner.CancelAbandon(); }, !Model.bBusy));
+            Add(Action(TEXT("Abandon run"), [](URpgLobby& Owner) { Owner.ConfirmAbandon(); }, !Model.bBusy));
+            break;
+        }
         for (const auto& Figure : Model.Characters)
         {
             FString Class = Figure.Class;
@@ -496,7 +503,9 @@ void ARpgHud::SetLobby(URpgLobby* Lobby, const FRpgLobbyModel& Model)
         if (!Model.ResumeSession.IsEmpty())
         {
             Add(Label(FString::Printf(TEXT("You have a seat in %s"), *Model.ResumeSession)));
-            Add(Action(TEXT("REJOIN"), [](URpgLobby& Owner) { Owner.Resume(); }));
+            Add(Action(TEXT("REJOIN"), [](URpgLobby& Owner) { Owner.Resume(); }, !Model.bBusy));
+            if (!Model.SoloRoom.IsEmpty())
+                Add(Action(TEXT("Abandon run…"), [](URpgLobby& Owner) { Owner.AskAbandon(); }, !Model.bBusy));
         }
         Add(Action(TEXT("CREATE"), [](URpgLobby& Owner) { Owner.BeginCreate(); }));
         break;

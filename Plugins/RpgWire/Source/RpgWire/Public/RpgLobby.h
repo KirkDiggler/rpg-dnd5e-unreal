@@ -87,6 +87,7 @@ public:
     bool Active(std::string& lobby, std::string& encounter, std::string& error);
     bool Solo(const std::string& lobby, const std::string& character, std::string& error);
     bool Abandon(const std::string& lobby, std::string& error);
+    bool AbandonSolo(const std::string& room,const std::string& run,const std::string& character,std::string& error);
     bool Restart(RestartTicket& ticket, std::string& next, std::string& error);
     bool StreamLobby(LobbyRoom room, LobbySubscription& subscription,
                      const std::function<void(const LobbyRoom&, const std::string&)>& on_room, std::string& error);

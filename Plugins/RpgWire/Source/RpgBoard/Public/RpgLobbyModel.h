@@ -44,6 +44,8 @@ struct FRpgLobbyModel
     TArray<FRpgLobbyDungeon> Dungeons;
     bool bBusy = false;
     bool bStreaming = false;
+    FString SoloRoom;
+    bool bConfirmAbandon = false;
 
     FString StartRefusal() const;
     TArray<FString> DraftFields() const;
@@ -70,6 +72,9 @@ public:
     void FinalizeDraft();
     void PlayCharacter(FString Id);
     void Resume();
+    void AskAbandon();
+    void CancelAbandon();
+    void ConfirmAbandon();
     void CreateLobby();
     void JoinByCode(FString Code);
     void SetReady(bool bReady);
