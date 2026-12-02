@@ -26,7 +26,7 @@ Declaration ReadDeclaration(const v1::Declaration& wire)
     Declaration row{wire.id(), int(wire.verb()), int(wire.slot()), wire.available(), wire.why().text(), v1::Verb_Name(wire.verb())};
     for (const auto& option : wire.speak_options())
         if (option.has_member_id() && !option.member_id().empty() && !option.option_id().empty())
-            row.lines.push_back({option.member_id(), option.option_id(), option.line(), option.revision(), option.available() && !option.pending()});
+            row.lines.push_back({option.member_id(), option.option_id(), option.line(), option.revision(), option.available() && !option.pending(), option.pending()});
     return row;
 }
 void ReadMember(const v1::PublicMemberInfo& wire, Member& out)

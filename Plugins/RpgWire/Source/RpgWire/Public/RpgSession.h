@@ -42,6 +42,7 @@ struct SpeechLine
     std::string member, id, text;
     std::uint64_t revision = 0;
     bool enabled = false;
+    bool pending = false; // visible, but waiting for another roll
 };
 
 struct Declaration

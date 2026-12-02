@@ -46,6 +46,12 @@ struct FRpgStoryEntry
     bool bAttackCheck = false;
 };
 
+struct FRpgSpeechTarget
+{
+    FString Member, Label;
+    bool operator==(const FRpgSpeechTarget&) const = default;
+};
+
 struct FRpgLineChoice
 {
     FString Member, Id, Label;
@@ -77,6 +83,8 @@ struct FRpgPanelModel
     TArray<FString> Record;
     TSharedPtr<const TArray<FRpgStoryEntry>> History;
     TArray<FRpgLineChoice> Choices;
+    TArray<FRpgSpeechTarget> SpeechTargets;
+    FString SelectedSpeaker;
     ERpgRestart Restart = ERpgRestart::Hidden;
     FString RestartError;
     FRpgRollCard Roll;
@@ -121,6 +129,8 @@ public:
     void CancelOrLeave();
     void PressVerb(int32 Verb);
     void ChooseLine(const FRpgLineChoice& Choice);
+    void SelectSpeechTarget(const FString& Member);
+    void PreviewSpeechTarget(const FString& Member);
     TFunction<void(const FRpgTarget&)> OnRestart;
     void AskRestart();
     void CancelRestart();
@@ -159,15 +169,18 @@ private:
     FString LastWords;
     TArray<FString> Record;
     TSharedPtr<TArray<FRpgStoryEntry>> History = MakeShared<TArray<FRpgStoryEntry>>();
-    FString SpeechTarget, WaitReason, RestartError;
+    FString SpeechTarget, SpeechPreview, WaitReason, RestartError;
+    void SyncSpeechRings(const FRpgPanelModel& Model);
     FRpgRestartPrompt RestartPrompt;
     void CheckRestart(const FString& Dungeon);
     void AddRecord(const FString& Line);
     FRpgPanelModel BuildPanel() const;
 #if WITH_DEV_AUTOMATION_TESTS
+    friend class FTwoSayTargetsTest;
+    friend class FSpeechRingsTest;
     friend class FRpgPanelAttackTest;
     friend class FRpgPanelStandingTest;
-    TFunction<void(int32, const FString&)> TestAct;
+    TFunction<void(const FAct&)> TestAct;
 #endif
     TFunction<void()> OnFirstJoin;
     bool bJoining = false;
@@ -189,5 +202,5 @@ private:
     void FailJoin(const FString& Why);
     void Act(FAct Request);
     bool CanAct(const TCHAR* Input) const;
-    void PublishStatus() const;
+    void PublishStatus();
 };

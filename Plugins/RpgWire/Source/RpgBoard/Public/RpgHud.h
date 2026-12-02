@@ -51,6 +51,9 @@ private:
     TSharedPtr<SRpgHistoryView> HistoryView;
     TArray<FRpgVerbButton> CachedVerbs;
     TArray<FRpgLineChoice> CachedChoices;
+    TArray<FRpgSpeechTarget> CachedSpeechTargets;
+    FString CachedSpeaker, HoverSpeaker, KeySpeaker;
+    void MarkSpeechRow(FString Member, bool Keyboard, bool Entering);
     FString CachedStatus, CachedStanding;
     TSharedPtr<SHorizontalBox> Bar;
 

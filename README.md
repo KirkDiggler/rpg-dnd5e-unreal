@@ -66,8 +66,13 @@ verbs in the centre, and the commit button on the right. **Attack** arms a
 figure selection; Esc or right click cancels it. The commit slot is **Wait**
 in free roam and **End Turn** in a fight. Neither is bound to a key.
 
-In the castle, choose **Say**, click the Commoner, then choose a line the
-seat was offered. **Just happened ›** shows up to three recent outcomes;
+Choose **Say** to ring the visible figures this seat can speak to in cyan.
+Hover or keyboard-focus a name to turn its figure’s ring thick and gold —
+even if two rows both read **Guard**. Click a row or a ringed figure to see
+that person's lines. The gold ring stays while you choose. Only choosing an
+available line sends **Speak**; Esc cancels. In the castle, try the Commoner.
+
+**Just happened ›** shows up to three recent outcomes;
 background patrol moves and unrelated table picks do not displace a reply.
 Select a cue to open **What happened** at that entry. Read the exchange in
 order; expand **Breakdown** on the check itself. Earlier rows stay in history

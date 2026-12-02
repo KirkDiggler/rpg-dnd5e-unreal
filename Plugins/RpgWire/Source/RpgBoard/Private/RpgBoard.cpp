@@ -127,6 +127,23 @@ namespace
         }
         return Shape;
     }
+    FShape SpeechRingShape(bool Bright)
+    {
+        FShape Shape;
+        constexpr int32 Segments = 40;
+        const double Outer = RpgLook::kSpeechRingRadius;
+        const double Inner = Outer - (Bright ? RpgLook::kSpeechRingFocusWidth : RpgLook::kSpeechRingWidth);
+        for (int32 I = 0; I < Segments; ++I)
+        {
+            const double Angle = 2. * PI * I / Segments;
+            const FVector Dir(FMath::Cos(Angle), FMath::Sin(Angle), 0.);
+            Shape.Vertex(Dir * Outer, FVector::UpVector);
+            Shape.Vertex(Dir * Inner, FVector::UpVector);
+            const int32 A = 2 * I, B = 2 * ((I + 1) % Segments);
+            Shape.Triangle(A,B,B+1); Shape.Triangle(A,B+1,A+1);
+        }
+        return Shape;
+    }
     FShape MakeSphere(double Radius, int32 Segments = 16, int32 Rings = 8)
     {
         FShape Shape;
@@ -425,6 +442,9 @@ void ARpgBoard::RemoveFigure(const FString& Member)
     AActor* Figure = Figures.FindRef(Member);
     if (IsValid(Figure)) Figure->Destroy();
     Figures.Remove(Member);
+    if (auto* Ring = SpeechRings.FindRef(Member).Get()) Ring->Destroy();
+    SpeechRings.Remove(Member);
+    if (BrightSpeechRing == Member) BrightSpeechRing.Reset();
     NativeFigures.Remove(Member);
     NativeClasses.Remove(Member);
     Sides.Remove(Member);
@@ -532,6 +552,44 @@ void ARpgBoard::MoveMarkerTo(const FString& Whose)
     }
     UpdateMarker();
 }
+void ARpgBoard::SetSpeechRings(const TArray<FString>& Members, const FString& Bright)
+{
+    for (auto It = SpeechRings.CreateIterator(); It; ++It)
+        if (!Members.Contains(It.Key()) || !HasFigure(It.Key()))
+        {
+            if (IsValid(It.Value())) It.Value()->Destroy();
+            It.RemoveCurrent();
+        }
+    for (const auto& Member : Members)
+    {
+        if (!HasFigure(Member)) continue;
+        AActor* Ring = SpeechRings.FindRef(Member);
+        const bool IsBright = Member == Bright;
+        if (IsValid(Ring) && IsBright == (Member == BrightSpeechRing)) continue;
+        if (!IsValid(Ring))
+        {
+            Ring = SpawnShape(GetWorld(), FVector::ZeroVector);
+            if (!Ring) continue;
+            Ring->SetActorEnableCollision(false);
+            SpeechRings.Add(Member, Ring);
+        }
+        ApplyShape(*Ring, SpeechRingShape(IsBright), IsBright ? RpgLook::kSpeechRingFocus : RpgLook::kSpeechRing, false);
+    }
+    BrightSpeechRing = SpeechRings.Contains(Bright) ? Bright : FString();
+    PositionSpeechRings();
+}
+
+void ARpgBoard::PositionSpeechRings()
+{
+    for (const auto& Pair : SpeechRings)
+        if (auto* Figure = Figures.FindRef(Pair.Key).Get(); IsValid(Figure) && IsValid(Pair.Value))
+        {
+            FVector AtFigure = Figure->GetActorLocation(); // animated body, never its queued destination
+            AtFigure.Z = RpgLook::kSpeechRingHeight;
+            Pair.Value->SetActorLocation(AtFigure);
+        }
+}
+
 void ARpgBoard::UpdateMarker()
 {
     if (!Marker) return;
@@ -643,6 +701,7 @@ void ARpgBoard::Tick(float DeltaSeconds)
         Waiting.RemoveAt(Index);
     }
     UpdateMarker();
+    PositionSpeechRings();
     TickCamera(DeltaSeconds);
 }
 
@@ -681,6 +740,7 @@ ACameraActor* ARpgBoard::Camera() const { return ViewCamera; }
 
 void ARpgBoard::Clear()
 {
+    SetSpeechRings({}, {});
     Landings.Reset(); WalkQueued = WalkLanded = 0;
     Waiting.Reset();
     Playing.Reset();
