@@ -159,6 +159,7 @@ void ReadAct(const v2::Act& wire, Act& out, const std::vector<Member>& roster)
             const auto& speech = wire.speech();
             out.subject = speech.speaker().id();
             out.target = speech.spoken_to().id();
+            out.member_address = speech.speaker().kind() == v2::PARTY_KIND_MEMBER && speech.spoken_to().kind() == v2::PARTY_KIND_MEMBER;
             out.words = speech.words();
             switch (speech.loudness())
             {

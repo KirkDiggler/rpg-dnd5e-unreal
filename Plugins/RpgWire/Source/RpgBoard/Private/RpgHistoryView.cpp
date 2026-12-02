@@ -66,8 +66,9 @@ TSharedRef<SWidget> SRpgHistoryView::Cue(const FRpgStoryEntry& Entry)
         }
     return Words(Identity, 13);
 }
-void SRpgHistoryView::Sync(TSharedPtr<const TArray<FRpgStoryEntry>> NewSource, const TArray<FString>& Record, bool DebugAllowed)
+void SRpgHistoryView::Sync(TSharedPtr<const TArray<FRpgStoryEntry>> NewSource, const TArray<FString>& Record, bool DebugAllowed, const TSet<FString>& Offers)
 {
+    ReplyMembers = Offers;
     const bool Reset = NewSource != Source;
     const int32 Previous = Count;
     const bool ConfigChanged = bDebugAllowed != DebugAllowed;
@@ -78,6 +79,7 @@ void SRpgHistoryView::Sync(TSharedPtr<const TArray<FRpgStoryEntry>> NewSource, c
     if (Reset) { Selected = INDEX_NONE; bOpen = bDebug = false; }
     if (Reset || bOpen) { ClearSpeech(); NextSpeech = Count; }
     else if (SpeechIndex == INDEX_NONE) AdvanceSpeech();
+    RefreshReply();
     if (Reset) Recent.Reset();
     bool CuesChanged = false;
     for (int32 I = Reset ? 0 : Previous; I < Count; ++I) if ((*Source)[I].bCue)
@@ -88,8 +90,14 @@ void SRpgHistoryView::Sync(TSharedPtr<const TArray<FRpgStoryEntry>> NewSource, c
     if (Reset || ConfigChanged || RecordsChanged || (!bOpen && CuesChanged)) Rebuild();
     else if (bOpen && !bDebug) for (int32 I = Previous; I < Count; ++I) AddEntry(I);
 }
+void SRpgHistoryView::RefreshReply()
+{
+    if (ReplyButton && Source && Source->IsValidIndex(SpeechIndex))
+        ReplyButton->SetVisibility(ReplyMembers.Contains((*Source)[SpeechIndex].ReplyMember) ? EVisibility::Visible : EVisibility::Collapsed);
+}
 void SRpgHistoryView::ClearSpeech()
 {
+    ReplyButton.Reset();
     SpeechIndex = INDEX_NONE; bReadingSpeech = false;
     SpeechBox->SetVisibility(EVisibility::Collapsed);
     SpeechBox->SetContent(SNullWidget::NullWidget);
@@ -100,11 +108,22 @@ void SRpgHistoryView::AdvanceSpeech()
     if (NextSpeech == Count) { if (SpeechIndex != INDEX_NONE) ClearSpeech(); return; }
     const int32 Index = NextSpeech++;
     SpeechIndex = Index; bReadingSpeech = false; ReadTimeLeft = 8.f;
-    SpeechBox->SetContent(SNew(SButton).ContentPadding(8).HAlign(HAlign_Left)
-        .OnHovered_Lambda([this,Index]{ if (SpeechIndex == Index) bReadingSpeech = true; })
-        .OnUnhovered_Lambda([this,Index]{ if (SpeechIndex == Index) bReadingSpeech = false; })
-        .OnClicked_Lambda([this,Index]{ if (Index == SpeechIndex) Open(Index); return FReply::Handled(); })
-        [SNew(SBox).WidthOverride(RpgLook::kCueWidth)[Words((*Source)[Index].Sentence,17)]]);
+    const FString Member = (*Source)[Index].ReplyMember;
+    const TWeakPtr<const TArray<FRpgStoryEntry>> AtBuild = Source;
+    auto Current = [this,Index,AtBuild]{ return SpeechIndex == Index && AtBuild.Pin() == Source; };
+    auto Hover = [this,Current]{ if (Current()) bReadingSpeech = true; };
+    auto Leave = [this,Current]{ if (Current()) bReadingSpeech = false; };
+    auto CanReply = [this,Current,Member]{ return Current() && !Member.IsEmpty() && ReplyMembers.Contains(Member); };
+    SpeechBox->SetContent(SNew(SVerticalBox)
+        + SVerticalBox::Slot().AutoHeight()[SNew(SButton).ContentPadding(8).HAlign(HAlign_Left)
+        .OnHovered_Lambda(Hover).OnUnhovered_Lambda(Leave)
+        .OnClicked_Lambda([this,Index,Current]{ if (Current()) Open(Index); return FReply::Handled(); })
+        [SNew(SBox).WidthOverride(RpgLook::kCueWidth)[Words((*Source)[Index].Sentence,17)]]]
+        + SVerticalBox::Slot().AutoHeight()[SAssignNew(ReplyButton,SButton).HAlign(HAlign_Left)
+        .OnHovered_Lambda(Hover).OnUnhovered_Lambda(Leave)
+        .OnClicked_Lambda([this,CanReply,Member]{ if (CanReply() && OnReply) OnReply(Member); return FReply::Handled(); })
+        [Words(TEXT("Reply"),16)]]);
+    RefreshReply();
     SpeechBox->SetVisibility(EVisibility::Visible);
 }
 void SRpgHistoryView::Tick(const FGeometry& Geometry, double Now, float Delta)

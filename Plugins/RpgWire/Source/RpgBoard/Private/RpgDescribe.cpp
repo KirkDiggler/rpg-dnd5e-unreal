@@ -99,6 +99,8 @@ void AppendEvent(TArray<FRpgStoryEntry>& Entries, const rpgwire::Act& Event, con
     Row.Words = EventString(Event.words);
     Row.bCatchUp = Event.catch_up;
     Row.bSpeech = Event.display == K::Speech;
+    if (Row.bSpeech && !Row.bCatchUp && Event.member_address && !Viewer.IsEmpty() && EventString(Event.target) == Viewer && EventString(Event.subject) != Viewer)
+        Row.ReplyMember = EventString(Event.subject);
     // A world round can deliver dozens of patrol moves and table picks after one reply.
     // They stay in the reader. Only foreground outcomes compete for its three shortcuts.
     Row.bCue = Event.display == K::Speech || ((Event.display == K::Answer || Event.display == K::Narration) && Event.verb == "speak") ||

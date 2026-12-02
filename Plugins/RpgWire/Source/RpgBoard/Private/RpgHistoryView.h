@@ -15,7 +15,8 @@ class SRpgHistoryView final : public SCompoundWidget
 public:
     SLATE_BEGIN_ARGS(SRpgHistoryView) {} SLATE_END_ARGS()
     void Construct(const FArguments&, APlayerController* Owner);
-    void Sync(TSharedPtr<const TArray<FRpgStoryEntry>> Source, const TArray<FString>& Record, bool DebugAllowed);
+    void Sync(TSharedPtr<const TArray<FRpgStoryEntry>> Source, const TArray<FString>& Record, bool DebugAllowed, const TSet<FString>& Offers = {});
+    TFunction<void(const FString&)> OnReply;
     void Open(int32 Entry);
     void Tick(const FGeometry&, double Now, float Delta) override;
     bool CloseReader();
@@ -28,6 +29,9 @@ private:
     TWeakObjectPtr<APlayerController> Owner;
     TStrongObjectPtr<UClass> CueClass;
     TSharedPtr<SVerticalBox> Body;
+    TSet<FString> ReplyMembers;
+    TSharedPtr<SButton> ReplyButton;
+    void RefreshReply();
     TSharedPtr<SBox> SpeechBox; // separate from the rebuilt recent shortcuts
     int32 SpeechIndex = INDEX_NONE, NextSpeech = 0;
     float ReadTimeLeft = 0.f;

@@ -73,6 +73,29 @@ bool FReadSpeechToast::RunTest(const FString&)
     View->Sync(MakeShared<TArray<FRpgStoryEntry>>(),{},false);
     return TestFalse(TEXT("no old speech on seat reset"),SpokenButton(*View,TEXT("Keep to the road")).IsValid()) && !HasAnyErrors();
 }
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FReplyToastTest,"RpgBoard.Say.ReplyBelongsToThisLiveHailAndCurrentOffer",EAutomationTestFlags::EditorContext|EAutomationTestFlags::EngineFilter)
+bool FReplyToastTest::RunTest(const FString&)
+{
+    auto View=SNew(SRpgHistoryView,nullptr); auto Rows=MakeShared<TArray<FRpgStoryEntry>>();
+    FString Chosen; View->OnReply=[&](const FString& Member){ Chosen=Member; };
+    rpgwire::Act A; A.display=rpgwire::Act::Kind::Speech; A.subject_name="Guard"; A.words="Halt";
+    A.member_address=true; A.subject="door"; A.target="elsewhere";
+    auto Sync=[&](TSet<FString> Offers){ View->Sync(Rows,{},false,Offers); };
+    auto Append=[&]{ AppendEvent(*Rows,A,TEXT("me")); };
+    Sync({}); Append(); Sync({TEXT("door")});
+    TestFalse(TEXT("overheard has no reply even with an offer"),SpokenButton(*View,TEXT("Reply")).IsValid());
+    View->Tick({},10.,10.f); A.target="me"; A.catch_up=true; Append(); Sync({TEXT("door")});
+    TestFalse(TEXT("catch-up has no reply"),SpokenButton(*View,TEXT("Reply")).IsValid());
+    A.catch_up=false; Append(); Sync({TEXT("bench")});
+    TestFalse(TEXT("other Guard has no claim on this hail"),SpokenButton(*View,TEXT("Reply")).IsValid());
+    Sync({TEXT("door")}); auto Button=SpokenButton(*View,TEXT("Reply"));
+    if (!TestTrue(TEXT("late offer enables the addressed speaker's Reply"),Button.IsValid())) return false;
+    Sync({}); Button->SimulateClick(); TestTrue(TEXT("withdrawn button inert"),Chosen.IsEmpty());
+    Sync({TEXT("door")}); Button->SimulateClick(); TestEqual(TEXT("opens only door"),Chosen,FString(TEXT("door")));
+    Chosen.Reset(); Rows=MakeShared<TArray<FRpgStoryEntry>>(); Sync({}); Append(); Sync({TEXT("door")});
+    Button->SimulateClick(); TestTrue(TEXT("stale widget from earlier seat inert"),Chosen.IsEmpty());
+    return !HasAnyErrors();
+}
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FLocalEscapeTest,"RpgClient.RpgBoard.Panel.ReaderEscapeIsLocal",EAutomationTestFlags::EditorContext|EAutomationTestFlags::EngineFilter)
 bool FLocalEscapeTest::RunTest(const FString&)
 {
