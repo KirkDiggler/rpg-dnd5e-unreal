@@ -56,7 +56,10 @@ bool FReadSpeechToast::RunTest(const FString&)
     auto Say = [&](const char* Line) { Act.words=Line; AppendEvent(*Rows,Act,TEXT("me")); View->Sync(Rows,{},false); };
     Say("Old words"); // already present in the history bound to the view
     TestFalse(TEXT("old snapshot is not a new toast"),SpokenButton(*View,TEXT("Old words")).IsValid());
-    Say("State your business"); auto First=SpokenButton(*View,TEXT("State your business"));
+    Act.catch_up=true; Say("Replayed after binding");
+    TestFalse(TEXT("replayed speech stays out of live toast queue"),SpokenButton(*View,TEXT("Replayed after binding")).IsValid());
+    TestTrue(TEXT("replayed words retained in history"),Rows->Last().Sentence.Contains(TEXT("Replayed after binding")));
+    Act.catch_up=false; Say("State your business"); auto First=SpokenButton(*View,TEXT("State your business"));
     if (!TestTrue(TEXT("actual spoken words on a readable button"),First.IsValid())) return false;
     First->OnMouseEnter({},FPointerEvent()); Say("Keep to the road");
     View->Tick({},100.,60.f);
@@ -65,8 +68,8 @@ bool FReadSpeechToast::RunTest(const FString&)
     TestTrue(TEXT("leaving resumes, not instantly overdue"),SpokenButton(*View,TEXT("State your business"))==First);
     View->Tick({},200.,60.f); auto Next=SpokenButton(*View,TEXT("Keep to the road"));
     if (!TestTrue(TEXT("next speech gets its turn"),Next.IsValid())) return false;
-    Say("Third guard, same name"); // newest shortcut and end of history are now index 3
-    Next->SimulateClick(); TestEqual(TEXT("details belong to the clicked line"),View->SelectedEntry(),2);
+    Say("Third guard, same name"); // newer than the clicked line
+    Next->SimulateClick(); TestEqual(TEXT("details belong to the clicked line"),View->SelectedEntry(),3);
     View->Sync(MakeShared<TArray<FRpgStoryEntry>>(),{},false);
     return TestFalse(TEXT("no old speech on seat reset"),SpokenButton(*View,TEXT("Keep to the road")).IsValid()) && !HasAnyErrors();
 }

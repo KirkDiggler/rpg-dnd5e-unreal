@@ -374,6 +374,33 @@ bool Session::Record(const std::string& session, const std::string& member, cons
     return true;
 }
 
+bool Session::StoryPage(const std::string& session, const std::string& member, std::string& after,
+                        const std::vector<Member>& roster, grpc::ClientContext& context, bool& more,
+                        const std::function<void(const Act&)>& on_act, const std::function<void()>& on_restarted, std::string* error)
+{
+    context.AddMetadata("authorization", "Dev " + options_.player_id);
+    context.set_deadline(std::chrono::system_clock::now() + std::chrono::seconds(10));
+    auto stub = v2::StoryService::NewStub(channel_);
+    v2::GetStoryRequest request;
+    request.set_session(session); request.set_member(member); request.set_after_id(after); request.set_limit(128);
+    v2::GetStoryResponse page;
+    const auto status = stub->GetStory(&context, request, &page);
+    if (!status.ok()) return Refused(status, "GetStory", error);
+    if (page.restarted()) { after.clear(); on_restarted(); }
+    if (page.more() && (page.acts().empty() || page.acts().rbegin()->id() <= after))
+    {
+        if (error) *error = "GetStory: page has more without advancing its cursor";
+        return false;
+    }
+    for (const auto& wire : page.acts())
+    {
+        Act act; ReadAct(wire, act, roster); act.catch_up = true;
+        on_act(act); after = act.id;
+    }
+    more = page.more();
+    return true;
+}
+
 bool Session::StreamEvents(const std::string& session, const std::string& member, const std::string& after_id,
                            const std::vector<Member>& roster, grpc::ClientContext& context,
                            const std::function<void(const Act&)>& on_act,
@@ -401,7 +428,12 @@ bool Session::StreamEvents(const std::string& session, const std::string& member
             }
         }
         else if (response.has_lagged()) on_lagged(response.lagged().last_id());
-        else if (response.has_restarted()) on_restarted();
+        else if (response.has_restarted())
+        {
+            // The following envelopes replay retained acts, indistinguishable from news.
+            // Cancel this call and re-read them as history from the empty cursor.
+            on_restarted(); context.TryCancel(); (void)reader->Finish(); return true;
+        }
     }
     const auto status = reader->Finish();
     if (!status.ok()) return Refused(status, "StreamEvents", error);
@@ -431,6 +463,7 @@ StoryReader::StoryReader(Session& session, std::string run, std::string member,
         roster = std::move(roster), on_act = std::move(on_act), on_restarted = std::move(on_restarted)]
     {
         std::string after;
+        bool catch_up = true;
         for (;;)
         {
             grpc::ClientContext context;
@@ -439,22 +472,22 @@ StoryReader::StoryReader(Session& session, std::string run, std::string member,
                 if (state->stopping) break;
                 state->current = &context;
             }
-            bool lagged = false;
+            bool again = false;
             std::string error;
-            const bool ok = session.StreamEvents(run, member, after, roster, context, on_act,
-                [&after, &lagged](const std::string& last)
-                {
-                    after = last;
-                    lagged = true;
-                    UE_LOG(LogRpgWire, Warning, TEXT("EVENTS lagged after=%s"), UTF8_TO_TCHAR(after.c_str()));
-                }, on_restarted, &error);
+            const bool paging = catch_up;
+            const bool ok = paging
+                ? session.StoryPage(run, member, after, roster, context, catch_up, on_act, on_restarted, &error)
+                : session.StreamEvents(run, member, after, roster, context, on_act,
+                    [&](const std::string& last) { after = last; again = true; },
+                    [&] { after.clear(); on_restarted(); again = true; }, &error);
             {
                 const std::lock_guard<std::mutex> lock(state->context_lock);
                 state->current = nullptr;
                 if (state->stopping) break;
             }
-            if (!ok) UE_LOG(LogRpgWire, Warning, TEXT("EVENTS ended %s"), UTF8_TO_TCHAR(error.c_str()));
-            if (!lagged) break;
+            if (!ok) { UE_LOG(LogRpgWire, Warning, TEXT("EVENTS ended %s"), UTF8_TO_TCHAR(error.c_str())); break; }
+            if (again) catch_up = true;
+            else if (!paging) break; // ordinary stream completion
         }
     });
 }

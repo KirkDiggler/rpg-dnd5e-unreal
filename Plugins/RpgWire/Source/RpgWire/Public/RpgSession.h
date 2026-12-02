@@ -205,6 +205,7 @@ struct Act
     std::optional<int> damage;
     int kind = 0; // generated oneof case, for diagnostics
     Kind display = Kind::Other;
+    bool catch_up = false; // delivery from a retained GetStory page, not a new presentation cue
     std::string speech_verb;
     std::string detail; // the authored door state or dealt temperament
 };
@@ -272,6 +273,11 @@ public:
     // from the start); at most `limit` beats (0: the engine's own page).
     bool Record(const std::string& session, const std::string& member, const std::string& after_id, int limit,
                 std::vector<RecordBeat>* out, std::string* error);
+
+    // A retained page ends on a whole id. A retention reset precedes its first act.
+    bool StoryPage(const std::string& session, const std::string& member, std::string& after,
+                   const std::vector<Member>& roster, grpc::ClientContext& context, bool& more,
+                   const std::function<void(const Act&)>& on_act, const std::function<void()>& on_restarted, std::string* error);
 
     // Runs until the server closes, or the owner cancels context. Callbacks
     // run on this reader's thread; acts arrive only from complete id runs.

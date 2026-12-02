@@ -96,7 +96,7 @@ void SRpgHistoryView::ClearSpeech()
 }
 void SRpgHistoryView::AdvanceSpeech()
 {
-    while (NextSpeech < Count && !(*Source)[NextSpeech].bSpeech) ++NextSpeech;
+    while (NextSpeech < Count && (!(*Source)[NextSpeech].bSpeech || (*Source)[NextSpeech].bCatchUp)) ++NextSpeech;
     if (NextSpeech == Count) { if (SpeechIndex != INDEX_NONE) ClearSpeech(); return; }
     const int32 Index = NextSpeech++;
     SpeechIndex = Index; bReadingSpeech = false; ReadTimeLeft = 8.f;

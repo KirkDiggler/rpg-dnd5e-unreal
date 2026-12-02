@@ -97,6 +97,7 @@ void AppendEvent(TArray<FRpgStoryEntry>& Entries, const rpgwire::Act& Event, con
     if (Event.display == K::Fall) Row.Kind = TEXT("Fall");
     Row.Sentence = MoveTemp(Sentence);
     Row.Words = EventString(Event.words);
+    Row.bCatchUp = Event.catch_up;
     Row.bSpeech = Event.display == K::Speech;
     // A world round can deliver dozens of patrol moves and table picks after one reply.
     // They stay in the reader. Only foreground outcomes compete for its three shortcuts.
