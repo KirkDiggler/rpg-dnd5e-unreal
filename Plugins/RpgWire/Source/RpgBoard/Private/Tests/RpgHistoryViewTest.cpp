@@ -6,6 +6,7 @@
 #include "Layout/ArrangedChildren.h"
 #include "Misc/AutomationTest.h"
 #include "Widgets/Input/SButton.h"
+#include "Widgets/Layout/SScrollBox.h"
 #include "Widgets/Text/STextBlock.h"
 
 namespace
@@ -105,6 +106,14 @@ static void VisibleText(SWidget& Widget, TArray<FString>& Text)
     if (Widget.GetType() == TEXT("STextBlock")) Text.Add(StaticCastSharedRef<STextBlock>(Widget.AsShared())->GetText().ToString());
     if (auto* Children = Widget.GetChildren()) for (int32 I=0; I<Children->Num(); ++I) VisibleText(*Children->GetChildAt(I),Text);
 }
+static TSharedPtr<SScrollBox> ReaderList(SWidget& Widget)
+{
+    if (Widget.GetVisibility() == EVisibility::Collapsed || Widget.GetVisibility() == EVisibility::Hidden) return {};
+    if (Widget.GetType() == TEXT("SScrollBox")) return StaticCastSharedRef<SScrollBox>(Widget.AsShared());
+    if (auto* Children = Widget.GetChildren()) for (int32 I=0; I<Children->Num(); ++I)
+        if (auto Found=ReaderList(*Children->GetChildAt(I))) return Found;
+    return {};
+}
 static TSharedPtr<SButton> ReplyFor(SWidget& Widget, const FString& Line)
 {
     if (Widget.GetVisibility() == EVisibility::Collapsed || Widget.GetVisibility() == EVisibility::Hidden) return {};
@@ -173,13 +182,24 @@ bool FTrailingSpeechTest::RunTest(const FString&)
     TestTrue(TEXT("hovered widget retained"),SpokenButton(*View,TEXT("The answer"))==AnswerButton);
     TestTrue(TEXT("newest burst line shown"),SpokenButton(*View,TEXT("Burst 11")).IsValid());
     TestFalse(TEXT("middle burst evicted"),SpokenButton(*View,TEXT("Burst 5")).IsValid());
-    TestEqual(TEXT("all entries retained in history"),Rows->Num(),16);
     View->Tick({},10.,9.f);
     TestFalse(TEXT("rows age out independently"),SpokenButton(*View,TEXT("Burst 11")).IsValid());
     TestTrue(TEXT("hovered row's reading time was protected"),SpokenButton(*View,TEXT("The answer")).IsValid());
     AnswerButton->OnMouseLeave(FPointerEvent()); View->Tick({},20.,9.f);
     TestFalse(TEXT("silence remains silent after expiry"),SpokenButton(*View,TEXT("The answer")).IsValid());
     AnswerButton->SimulateClick(); TestFalse(TEXT("evicted stale click cannot open history"),View->IsReaderOpen());
+    auto History=SpokenButton(*View,TEXT("Just happened"));
+    if (!TestTrue(TEXT("Just happened button"),History.IsValid())) return false;
+    History->SimulateClick();
+    if (!TestTrue(TEXT("Just happened opens the reader"),View->IsReaderOpen())) return false;
+    auto List=ReaderList(*View);
+    if (!TestTrue(TEXT("visible history reader list"),List.IsValid())) return false;
+    Text.Reset(); VisibleText(*List,Text);
+    const int32 Burst4=Text.IndexOfByKey((*Rows)[8].Sentence);
+    const int32 Burst5=Text.IndexOfByKey((*Rows)[9].Sentence);
+    const int32 Burst6=Text.IndexOfByKey((*Rows)[10].Sentence);
+    TestTrue(TEXT("reader contains the exact evicted Burst 5 utterance"),Burst5 != INDEX_NONE);
+    TestTrue(TEXT("reader preserves burst delivery order"),Burst4 != INDEX_NONE && Burst5 > Burst4 && Burst6 > Burst5);
     return !HasAnyErrors();
 }
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FLocalEscapeTest,"RpgClient.RpgBoard.Panel.ReaderEscapeIsLocal",EAutomationTestFlags::EditorContext|EAutomationTestFlags::EngineFilter)
