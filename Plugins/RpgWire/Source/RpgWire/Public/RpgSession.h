@@ -32,6 +32,7 @@ namespace rpgwire
 {
 
 struct Atlas;
+struct SeatOpening;
 
 /// A cell on the hex board, axial (q, r).
 using Cell = std::pair<int, int>;
@@ -242,8 +243,8 @@ public:
     // the party is seated in; `member` is the character's id in it.
     bool StartGame(const std::string& character_id, std::string* session, std::string* error);
 
-    // Who is in the session, as this member knows them. Positions are not in
-    // it on purpose: the record's `joined_at` beats say where each stood.
+    // Who is in the session, as this member knows them. The roster does not
+    // confer placement; that comes from Where for self and View for others.
     bool Roster(const std::string& session, const std::string& member, std::vector<Member>* out, std::string* error);
 
     // The atlas as this member knows it, in plain values (see `Atlas` below).
@@ -284,6 +285,10 @@ public:
     bool Record(const std::string& session, const std::string& member, const std::string& after_id, int limit,
                 std::vector<RecordBeat>* out, std::string* error);
 
+    // The authenticated current seat and complete retained delivery cuts.
+    // A moving cut is retried, never used to place a figure.
+    bool OpenSeat(const std::string& session, const std::string& member, SeatOpening* out, std::string* error);
+
     // A retained page ends on a whole id. A retention reset precedes its first act.
     bool StoryPage(const std::string& session, const std::string& member, std::string& after,
                    const std::vector<Member>& roster, grpc::ClientContext& context, bool& more,
@@ -300,6 +305,8 @@ public:
     bool View(const std::string& session, const std::string& member, std::vector<Sighting>* out, std::string* error);
 
 private:
+    bool RecordPage(const std::string& session, const std::string& member, const std::string& after_id, int limit,
+                    std::vector<RecordBeat>* out, bool& more, bool& restarted, std::string* error);
     std::unique_ptr<grpc::ClientContext> Context() const;
 
     Options options_;
@@ -311,9 +318,8 @@ private:
 class RPGWIRE_API StoryReader
 {
 public:
-    StoryReader(Session& session, std::string run, std::string member,
-                std::vector<Member> roster, std::function<void(const Act&)> on_act,
-                std::function<void()> on_restarted);
+    StoryReader(Session& session, std::string run, std::string member, std::string after_id,
+                std::function<void(const Act&)> on_act, std::function<void(const std::string&)> on_invalidated);
     ~StoryReader();
     void Stop();
 
@@ -363,6 +369,20 @@ struct Atlas
     std::map<std::string, Authored> authored; // walls and doors, by id
     std::vector<Placed> placed;    // walls, their spans, doors and props
     Cell start{0, 0};
+};
+
+// The read model comes only from GetKnowledge (plus Afford for controls).
+// The journals carry history and delivery watermarks, not opening placement.
+struct SeatOpening
+{
+    std::optional<Cell> where;
+    Atlas atlas;
+    std::vector<Member> roster;
+    std::vector<Sighting> view;
+    Afforded offered;
+    std::string record_after, story_after;
+    std::vector<RecordBeat> record;
+    std::vector<Act> story;
 };
 
 /// Fills `out` from what `Atlas` fetched.

@@ -3,6 +3,7 @@
 #include "RpgLog.h"
 
 #include <chrono>
+#include <iterator>
 #include <mutex>
 #include <thread>
 #include <grpcpp/grpcpp.h>
@@ -346,6 +347,13 @@ bool Session::Exit(const std::string& session, const std::string& member, std::s
 bool Session::Record(const std::string& session, const std::string& member, const std::string& after_id, int limit,
                      std::vector<RecordBeat>* out, std::string* error)
 {
+    bool more = false, restarted = false;
+    return RecordPage(session, member, after_id, limit, out, more, restarted, error);
+}
+
+bool Session::RecordPage(const std::string& session, const std::string& member, const std::string& after_id, int limit,
+                         std::vector<RecordBeat>* out, bool& more, bool& restarted, std::string* error)
+{
     std::unique_ptr<v2::RecordService::Stub> stub = v2::RecordService::NewStub(channel_);
     v2::GetRecordRequest request;
     request.set_session(session);
@@ -369,9 +377,84 @@ bool Session::Record(const std::string& session, const std::string& member, cons
         beat.act = event.act();
         beat.beat = event.beat();
         beat.fields_json = event.fields_json();
-        out->push_back(beat);
+        out->push_back(std::move(beat));
     }
+    more = response.more();
+    restarted = response.restarted();
     return true;
+}
+
+bool Session::OpenSeat(const std::string& session, const std::string& member, SeatOpening* out, std::string* error)
+{
+    constexpr int attempts = 4;
+    constexpr int page_budget = 128;
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
+    SeatOpening opening;
+    int pages = 0;
+    auto fail = [error](const char* reason) { if (error) *error = reason; return false; };
+    auto within_budget = [&] { return ++pages <= page_budget && std::chrono::steady_clock::now() < deadline; };
+    auto stub = v1::SessionService::NewStub(channel_);
+    v1::GetKnowledgeRequest request;
+    request.set_session(session);
+    request.set_member(member);
+
+    for (int attempt = 0; attempt < attempts; ++attempt)
+    {
+        bool more, restarted;
+        std::vector<RecordBeat> record;
+        do
+        {
+            if (!within_budget()) return fail("Opening seat: retained record did not finish; reopen the run");
+            if (!RecordPage(session, member, opening.record_after, 500, &record, more, restarted, error)) return false;
+            if (restarted) return fail("Opening seat: record restarted; reopen the run");
+            for (const auto& beat : record)
+            {
+                if (beat.id <= opening.record_after) return fail("Opening seat: record cursor did not advance");
+                opening.record_after = beat.id;
+            }
+            if (more && record.empty()) return fail("Opening seat: empty record page with more pending");
+            opening.record.insert(opening.record.end(), std::make_move_iterator(record.begin()), std::make_move_iterator(record.end()));
+        } while (more);
+
+        do
+        {
+            if (!within_budget()) return fail("Opening seat: retained story did not finish; reopen the run");
+            grpc::ClientContext context;
+            restarted = false;
+            if (!StoryPage(session, member, opening.story_after, {}, context, more,
+                [&](const Act& act) { opening.story.push_back(act); }, [&] { restarted = true; }, error)) return false;
+            if (restarted) return fail("Opening seat: story restarted; reopen the run");
+        } while (more);
+
+        // Neither journal may advance across the read. The last *visible*
+        // story id is not a whole-record cut, and Where is not an id at all.
+        v1::GetKnowledgeResponse knowledge;
+        const auto context = Context();
+        const auto status = stub->GetKnowledge(context.get(), request, &knowledge);
+        if (!status.ok()) return Refused(status, "GetKnowledge", error);
+        if (!knowledge.has_where() || !knowledge.where().has_position() || !knowledge.has_atlas() ||
+            !knowledge.has_view() || !knowledge.has_roster()) return fail("GetKnowledge: incomplete seat snapshot");
+        if (!Afford(session, member, &opening.offered, error)) return false;
+
+        if (!RecordPage(session, member, opening.record_after, 1, &record, more, restarted, error)) return false;
+        if (restarted) return fail("Opening seat: record restarted; reopen the run");
+        if (more || !record.empty()) continue;
+        auto probe = opening.story_after;
+        grpc::ClientContext story_context;
+        if (!StoryPage(session, member, probe, {}, story_context, more,
+            [](const Act&) {}, [&] { restarted = true; }, error)) return false;
+        if (restarted) return fail("Opening seat: story restarted; reopen the run");
+        if (more || probe != opening.story_after) continue;
+
+        opening.where = CellOf(knowledge.where().position());
+        ReadAtlas(knowledge.atlas(), opening.atlas);
+        for (const auto& wire : knowledge.roster().members()) ReadMember(wire, opening.roster.emplace_back());
+        for (const auto& wire : knowledge.view().sightings())
+            if (wire.channel() == "sight") ReadSighting(wire, opening.view.emplace_back());
+        *out = std::move(opening);
+        return true;
+    }
+    return fail("Opening seat: the run did not hold still for a current snapshot; reopen the run");
 }
 
 bool Session::StoryPage(const std::string& session, const std::string& member, std::string& after,
@@ -387,9 +470,10 @@ bool Session::StoryPage(const std::string& session, const std::string& member, s
     const auto status = stub->GetStory(&context, request, &page);
     if (!status.ok()) return Refused(status, "GetStory", error);
     if (page.restarted()) { after.clear(); on_restarted(); }
-    if (page.more() && (page.acts().empty() || page.acts().rbegin()->id() <= after))
+    if ((page.acts().empty() && page.more()) || (!page.acts().empty() &&
+        (page.acts().begin()->id() <= after || !page.acts().rbegin()->run_end())))
     {
-        if (error) *error = "GetStory: page has more without advancing its cursor";
+        if (error) *error = "GetStory: page did not advance to a complete id run";
         return false;
     }
     for (const auto& wire : page.acts())
@@ -430,8 +514,7 @@ bool Session::StreamEvents(const std::string& session, const std::string& member
         else if (response.has_lagged()) on_lagged(response.lagged().last_id());
         else if (response.has_restarted())
         {
-            // The following envelopes replay retained acts, indistinguishable from news.
-            // Cancel this call and re-read them as history from the empty cursor.
+            // A lost cut is not a live suffix. Do not deliver the replay.
             on_restarted(); context.TryCancel(); (void)reader->Finish(); return true;
         }
     }
@@ -454,16 +537,13 @@ struct StoryReader::State
     std::thread reader;
 };
 
-StoryReader::StoryReader(Session& session, std::string run, std::string member,
-                         std::vector<Member> roster, std::function<void(const Act&)> on_act,
-                         std::function<void()> on_restarted)
+StoryReader::StoryReader(Session& session, std::string run, std::string member, std::string after_id,
+                         std::function<void(const Act&)> on_act, std::function<void(const std::string&)> on_invalidated)
     : state_(std::make_unique<State>())
 {
     state_->reader = std::thread([state = state_.get(), &session, run = std::move(run), member = std::move(member),
-        roster = std::move(roster), on_act = std::move(on_act), on_restarted = std::move(on_restarted)]
+        after = std::move(after_id), on_act = std::move(on_act), on_invalidated = std::move(on_invalidated)]() mutable
     {
-        std::string after;
-        bool catch_up = true;
         for (;;)
         {
             grpc::ClientContext context;
@@ -472,22 +552,19 @@ StoryReader::StoryReader(Session& session, std::string run, std::string member,
                 if (state->stopping) break;
                 state->current = &context;
             }
-            bool again = false;
+            bool lagged = false, restarted = false;
             std::string error;
-            const bool paging = catch_up;
-            const bool ok = paging
-                ? session.StoryPage(run, member, after, roster, context, catch_up, on_act, on_restarted, &error)
-                : session.StreamEvents(run, member, after, roster, context, on_act,
-                    [&](const std::string& last) { after = last; again = true; },
-                    [&] { after.clear(); on_restarted(); again = true; }, &error);
+            const bool ok = session.StreamEvents(run, member, after, {}, context, on_act,
+                [&](const std::string& last) { after = last; lagged = true; },
+                [&] { restarted = true; }, &error);
             {
                 const std::lock_guard<std::mutex> lock(state->context_lock);
                 state->current = nullptr;
                 if (state->stopping) break;
             }
-            if (!ok) { UE_LOG(LogRpgWire, Warning, TEXT("EVENTS ended %s"), UTF8_TO_TCHAR(error.c_str())); break; }
-            if (again) catch_up = true;
-            else if (!paging) break; // ordinary stream completion
+            if (ok && lagged && !restarted) continue;
+            on_invalidated(restarted ? "Story restarted" : ok ? "Story stream ended" : error);
+            break;
         }
     });
 }

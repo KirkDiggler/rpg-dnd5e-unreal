@@ -10,7 +10,7 @@
 RPGBOARD_API DECLARE_LOG_CATEGORY_EXTERN(LogRpgPlay, Log, All);
 
 class ARpgBoard;
-namespace rpgwire { struct Act; }
+namespace rpgwire { struct Act; struct SeatOpening; struct RecordBeat; }
 
 struct FRpgVerbButton
 {
@@ -207,17 +207,20 @@ private:
 #endif
     TFunction<void()> OnFirstJoin;
     bool bJoining = false;
-    bool bJoined = false;
     bool bReady = false;
     bool bActing = false;
     int32 ArmedVerb = 0;
     void SetActingFromTurn();
     friend class FRpgShadowSightingTest;
     friend class FRpgShadowLayoutTest;
+    friend class FRpgRejoinWhereTest;
     bool bLeaving = false;
 
     void AcceptBeat(const FString& Beat, const FString& Fields, const FString& Act);
-    void TryReady();
+    void AcceptRecord(const rpgwire::RecordBeat& Beat);
+    void AcceptDeliveredStory(rpgwire::Act Event);
+    void InstallOpening(rpgwire::SeatOpening Opening);
+    void InvalidateSeat(const FString& Why);
     void ApplySight(const TArray<FString>& Gained, const TArray<FString>& Lost);
     void RefreshBoard();
     void RefreshView();
