@@ -9,6 +9,7 @@
 
 RPGBOARD_API DECLARE_LOG_CATEGORY_EXTERN(LogRpgPlay, Log, All);
 
+class FJsonObject;
 class ARpgBoard;
 namespace rpgwire { struct Act; struct SeatOpening; struct RecordBeat; }
 
@@ -174,7 +175,8 @@ private:
     void AcceptStory(const rpgwire::Act& Event);
     void QueuePresentation(const rpgwire::Act& Event);
     void TickPresentation(float DeltaSeconds);
-    void ApplyRelocation(const FRpgShowStep& Step);
+    void ReserveRelocation(const FJsonObject& Payload);
+    bool ApplyRelocation(const FRpgShowStep& Step);
     void ApplyObservedStanding(const FString& Id);
     friend class FRpgFloorLandingsTest;
     void AcceptViewRead(const FString& Ahead, uint64 Boundary, FViewFrame Frame);
@@ -198,6 +200,7 @@ private:
     FRpgPanelModel BuildPanel() const;
 #if WITH_DEV_AUTOMATION_TESTS
     friend class FRpgMarchPresentationTest;
+    friend class FRpgRelocationBoundaryTest;
     friend class FTwoSayTargetsTest;
     friend class FTargetRingsTest;
     friend class FRpgPanelAttackTest;

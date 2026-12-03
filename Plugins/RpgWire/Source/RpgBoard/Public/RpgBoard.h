@@ -70,15 +70,28 @@ private:
     friend class FRpgPatrolLandingTest;
     friend class FRpgFloorLandingsTest;
     friend class FRpgMarchPresentationTest;
+    friend class FRpgRelocationBoundaryTest;
     friend class FRpgRejoinWhereTest;
     TSharedPtr<const FRpgManifest> Manifest;
     void PlaceFigure(const FString& Member, ERpgSide Side, const FIntPoint& Cell, const rpgwire::Member* Identity);
     AActor* SpawnNative(UClass* Class, const FVector& Location) const;
     TSet<FString> NativeFigures;
     UPROPERTY() TMap<FString, TObjectPtr<UClass>> NativeClasses;
+    struct FRelocationCut
+    {
+        FString Id;
+        FVector2D From, To;
+    };
+    struct FQueuedMotion
+    {
+        FMotionStep Step;
+        uint64 Boundary = 0;
+        TOptional<FRelocationCut> Cut; // only the focused seat's authored cuts
+    };
     struct FMotion
     {
         FMotionStep Step;
+        uint64 Boundary = 0;
         FVector Start = FVector::ZeroVector;
         FVector End = FVector::ZeroVector;
         double Elapsed = 0.0;
@@ -96,21 +109,25 @@ private:
     bool HasFigure(const FString& Member) const;
     void RemoveFigure(const FString& Member);
     void SetFigureSide(const FString& Member, ERpgSide Side);
-    void BeginMotion(const FMotionStep& Step);
+    void BeginMotion(const FQueuedMotion& Queued);
     void StopMotion(const FString& Member);
     void SetObservedCell(const FString& Member, const FIntPoint& Cell);
-    void RelocateFigure(const FString& Member, const rpgwire::Relocation& Relocation, ERpgSide Side, const rpgwire::Member* Identity);
-    // Local playback ordinals, never wire cursors. Advance only on a completed
-    // seated player's transform. Callbacks run outside Playing iteration.
-    uint64 WalkQueued = 0, WalkLanded = 0;
-    struct FLanding { uint64 Step; TFunction<void()> Show; };
-    TArray<FLanding> Landings;
-    void AtLanding(uint64 Step, TFunction<void()> Show);
+    void QueueRelocation(const FString& Id, FVector2D From, FVector2D To);
+    const FString* NextRelocationId() const;
+    bool MatchesRelocation(const FString& Id, const rpgwire::Relocation& Relocation) const;
+    bool TryRelocateFigure(const FString& Id, const FString& Member, const rpgwire::Relocation& Relocation, ERpgSide Side, const rpgwire::Member* Identity);
+    // Local playback ordinals, never wire cursors. Reach a boundary only when
+    // the focused figure actually takes its step or is set down by its story.
+    uint64 QueuedBoundary = 0, ReachedBoundary = 0;
+    struct FAtBoundary { uint64 Boundary; TFunction<void()> Show; };
+    TArray<FAtBoundary> BoundaryCallbacks;
+    void AtBoundary(uint64 Boundary, TFunction<void()> Show);
+    void ReleaseBoundaries();
     TMap<FString, FIntPoint> Cells;
     FIntPoint StartCell = FIntPoint::ZeroValue;
     TArray<FIntPoint> KnownCells;
     FString Marked;
-    TArray<FMotionStep> Waiting;
+    TArray<FQueuedMotion> Waiting;
     TMap<FString, FMotion> Playing;
     TFunction<void(float)> OnPresentationTick;
     UPROPERTY() TObjectPtr<UProceduralMeshComponent> Floor;

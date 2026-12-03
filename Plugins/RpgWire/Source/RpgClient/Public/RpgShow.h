@@ -16,6 +16,7 @@ struct RPGCLIENT_API FRpgShowStep
     FString Member;
     FString Words;
     TOptional<rpgwire::Relocation> Relocation;
+    FString Id;
 };
 
 // What a viewport needs for this frame. bWords distinguishes an authored
@@ -40,11 +41,14 @@ public:
 
     // Moves local playback forward. FadeSeconds and WordSeconds are look
     // choices owned by the board. Relocations are delivered exactly once,
-    // after every earlier queued cue has completed. The returned steps are
+    // after every earlier queued cue has completed and TryRelocate accepts
+    // the cut. A blocked cut keeps the preceding cover, without replaying
+    // the cue or spending that wait on the fade-in. The returned steps are
     // completed timed cues, used by a host to release a covered view.
     TArray<FRpgShowStep> Tick(float DeltaSeconds, float FadeSeconds, float WordSeconds,
-        TFunctionRef<void(const FRpgShowStep&)> OnRelocate);
+        TFunctionRef<bool(const FRpgShowStep&)> TryRelocate);
 
+    bool HasRelocation(const FString& Id, const FString& Member) const;
     const FRpgShowFrame& Frame() const { return CurrentFrame; }
     bool IsIdle() const { return !Current.IsSet() && Pending.IsEmpty(); }
     void Reset();

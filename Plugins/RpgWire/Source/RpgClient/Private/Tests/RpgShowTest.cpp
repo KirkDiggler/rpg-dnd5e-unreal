@@ -25,7 +25,7 @@ bool FShowPlaybackOrderTest::RunTest(const FString&)
     FRpgShowPlayback Playback;
     TArray<FRpgShowStep> Relocated;
     const auto Advance = [&](float Seconds) {
-        Playback.Tick(Seconds, 0.4f, 2.0f, [&Relocated](const FRpgShowStep& Step) { Relocated.Add(Step); });
+        Playback.Tick(Seconds, 0.4f, 2.0f, [&Relocated](const FRpgShowStep& Step) { Relocated.Add(Step); return true; });
     };
 
     TestTrue(TEXT("fade out belongs to bard"), Playback.Enqueue(Show(rpgwire::Act::Kind::FadeOut)));
@@ -77,7 +77,7 @@ bool FShowPlaybackDisclosureTest::RunTest(const FString&)
     Arrived.relocation->end = rpgwire::Relocation::End::Arrived;
     TestTrue(TEXT("a live relocation with a missing endpoint is still distinct"), Playback.Enqueue(Arrived));
     TArray<FRpgShowStep> Relocated;
-    Playback.Tick(0.f, 0.4f, 2.f, [&Relocated](const FRpgShowStep& Step) { Relocated.Add(Step); });
+    Playback.Tick(0.f, 0.4f, 2.f, [&Relocated](const FRpgShowStep& Step) { Relocated.Add(Step); return true; });
     TestTrue(TEXT("the exact observer identity and absent destination survive"), Relocated.Num() == 1 && Relocated[0].Member == TEXT("other-observer") &&
         Relocated[0].Relocation && Relocated[0].Relocation->end == rpgwire::Relocation::End::Arrived && !Relocated[0].Relocation->from && !Relocated[0].Relocation->to);
     return !HasAnyErrors();

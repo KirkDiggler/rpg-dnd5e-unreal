@@ -20,6 +20,7 @@ namespace
             if (!Act.relocation) return {};
             Step.Kind = ERpgShowStep::Relocate;
             Step.Relocation = *Act.relocation;
+            Step.Id = FString(UTF8_TO_TCHAR(Act.id.c_str()));
             break;
         case rpgwire::Act::Kind::FadeIn:
             Step.Kind = ERpgShowStep::FadeIn;
@@ -49,6 +50,13 @@ void FRpgShowPlayback::StartNext()
 
 void FRpgShowPlayback::RefreshFrame(float FadeSeconds)
 {
+    // While waiting for a cut, keep the last cover but retire the timed words.
+    if (Current && Current->Kind == ERpgShowStep::Relocate)
+    {
+        CurrentFrame.bWords = false;
+        CurrentFrame.Words.Reset();
+        return;
+    }
     CurrentFrame = {};
     if (!Current) return;
     const float Progress = FadeSeconds > 0.f ? FMath::Clamp(Elapsed / FadeSeconds, 0.f, 1.f) : 1.f;
@@ -71,7 +79,7 @@ void FRpgShowPlayback::RefreshFrame(float FadeSeconds)
 }
 
 TArray<FRpgShowStep> FRpgShowPlayback::Tick(float DeltaSeconds, float FadeSeconds, float WordSeconds,
-    TFunctionRef<void(const FRpgShowStep&)> OnRelocate)
+    TFunctionRef<bool(const FRpgShowStep&)> TryRelocate)
 {
     TArray<FRpgShowStep> Finished;
     float Remaining = FMath::Max(0.f, DeltaSeconds);
@@ -83,7 +91,7 @@ TArray<FRpgShowStep> FRpgShowPlayback::Tick(float DeltaSeconds, float FadeSecond
         if (!Current) break;
         if (Current->Kind == ERpgShowStep::Relocate)
         {
-            OnRelocate(*Current);
+            if (!TryRelocate(*Current)) break;
             Current.Reset();
             Elapsed = 0.f;
             continue;
@@ -109,6 +117,14 @@ TArray<FRpgShowStep> FRpgShowPlayback::Tick(float DeltaSeconds, float FadeSecond
     }
     RefreshFrame(FadeSeconds);
     return Finished;
+}
+
+bool FRpgShowPlayback::HasRelocation(const FString& Id, const FString& Member) const
+{
+    const auto Matches = [&](const FRpgShowStep& Step) {
+        return Step.Kind == ERpgShowStep::Relocate && Step.Id == Id && Step.Member == Member;
+    };
+    return (Current && Matches(*Current)) || Pending.ContainsByPredicate(Matches);
 }
 
 void FRpgShowPlayback::Reset()

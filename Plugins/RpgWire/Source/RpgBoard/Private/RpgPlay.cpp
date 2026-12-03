@@ -189,10 +189,11 @@ struct URpgPlay::FState
     TMap<FString, uint64> LossVersion, ShownVersion;
     uint64 NextViewVersion = 0;
     TOptional<uint64> SightBoundary;
-    FString RecordCursor, AwaitRecord;
-    struct FWalkCut { FString Id; uint64 Landing; FString Act; FIntPoint To; };
+    FString RecordCursor, AwaitRecord, StoryCursor;
+    TOptional<TPair<FVector2D, FVector2D>> RelocationEnds; // contiguous record versions of one self relocation
+    struct FFloorCut { FString Id; uint64 Boundary; FString Act; TOptional<FIntPoint> WalkTo; };
     struct FFloorBatch { FString Id; TArray<FIntPoint> Cells; };
-    TArray<FWalkCut> WalkCuts; // only steps that can still affect presentation
+    TArray<FFloorCut> FloorCuts; // only steps that can still affect presentation
     TArray<FFloorBatch> FloorAhead;
     TArray<FRpgWall> Walls;
     TMap<FString, TPair<FString, bool>> Words;
@@ -457,7 +458,7 @@ void URpgPlay::InstallOpening(rpgwire::SeatOpening Opening)
     Board->SetFocus(Seat);
     // Seed other figures only from the coherent sight projection. Defer the
     // first-sighting notification until the controller has adopted the board.
-    QueueView(Board->WalkLanded, {MoveTemp(Opening.view)});
+    QueueView(Board->ReachedBoundary, {MoveTemp(Opening.view)});
     SetActingFromTurn();
     Board->MoveMarkerTo(TurnMember);
     bJoining = false;
@@ -496,11 +497,11 @@ void URpgPlay::AcceptBeat(const FString& Beat, const FString& Fields, const FStr
 {
     if (bLeaving || (!bJoining && !bReady) || !IsValid(Board)) return;
     UE_LOG(LogRpgPlay, Display, TEXT("BEAT %s act=%s"), *Beat, *CausedBy);
-    FString Line = Beat;
+    FString Line = Beat, Member;
     TSharedPtr<FJsonObject> Payload;
     if (FJsonSerializer::Deserialize(TJsonReaderFactory<>::Create(Fields), Payload) && Payload)
     {
-        FString Member, Words, Cause;
+        FString Words, Cause;
         if (Payload->TryGetStringField(TEXT("member"), Member)) Line += TEXT(" ") + Member;
         if (Payload->TryGetStringField(TEXT("words"), Words) || Payload->TryGetStringField(TEXT("text"), Words)) Line += TEXT(": ") + Words;
         if (Beat == TEXT("stayed") && Payload->TryGetStringField(TEXT("cause"), Cause) && Cause == TEXT("encounter:intent:wait"))
@@ -519,6 +520,9 @@ void URpgPlay::AcceptBeat(const FString& Beat, const FString& Fields, const FStr
             TurnMember = MoveTemp(Next);
         return;
     }
+    if (Beat == TEXT("relocated") && Payload && Member == Read(State->Options.member))
+        ReserveRelocation(*Payload);
+    else State->RelocationEnds.Reset();
     // A place of admission is not a live movement or a sighting, even when
     // delivered after opening. An own seat change invalidates the whole view.
     if (Beat == TEXT("joined_at")) return;
@@ -569,11 +573,11 @@ void URpgPlay::AcceptBeat(const FString& Beat, const FString& Fields, const FStr
         {
             Board->Enqueue({Step});
             if (Step.kind == FMotionStep::Kind::Walk)
-                State->WalkCuts.Add({State->RecordCursor, Board->WalkQueued, CausedBy, Step.to});
+                State->FloorCuts.Add({State->RecordCursor, Board->QueuedBoundary, CausedBy, Step.to});
             continue;
         }
         const TWeakObjectPtr<URpgPlay> Weak(this);
-        Board->AtLanding(Board->WalkQueued, [Weak, Step, Version = State->LossVersion.FindRef(Step.member)] {
+        Board->AtBoundary(Board->QueuedBoundary, [Weak, Step, Version = State->LossVersion.FindRef(Step.member)] {
             auto* Play = Weak.Get();
             if (Play && !Play->bLeaving && Play->Board->HasFigure(Step.member) &&
                 Play->State->LossVersion.FindRef(Step.member) == Version && !Play->State->LostOnWire.Contains(Step.member))
@@ -587,14 +591,14 @@ void URpgPlay::AcceptBeat(const FString& Beat, const FString& Fields, const FStr
 
 void URpgPlay::ApplySight(const TArray<FString>& Gained, const TArray<FString>& Lost)
 {
-    State->SightBoundary = Board->WalkQueued;
+    State->SightBoundary = Board->QueuedBoundary;
     for (const FString& Member : Lost)
     {
         ++State->LossVersion.FindOrAdd(Member);
         State->LostOnWire.Add(Member);
         Board->StopMotion(Member);
         const TWeakObjectPtr<URpgPlay> Weak(this);
-        Board->AtLanding(Board->WalkQueued, [Weak, Member] {
+        Board->AtBoundary(Board->QueuedBoundary, [Weak, Member] {
             auto* Play = Weak.Get();
             if (!Play || Play->bLeaving) return;
             if (auto* Seen = Play->State->Observed.Find(Member))
@@ -699,11 +703,13 @@ void URpgPlay::FinishRoll(uint64 Ticket, bool bVisibleSettle)
 
 void URpgPlay::AcceptDeliveredStory(rpgwire::Act Event)
 {
+    const FString Id = Read(Event.id);
+    if (!Event.catch_up && Id > State->StoryCursor) State->StoryCursor = Id;
     if (!Event.catch_up && Event.floor && Event.floor->IsOwn(State->Options.member))
     {
         TArray<FIntPoint> Cells;
         for (const auto& Cell : Event.floor->cells) Cells.Emplace(Cell.first, Cell.second);
-        QueueFloor(Read(Event.id), MoveTemp(Cells));
+        QueueFloor(Id, MoveTemp(Cells));
     }
     const auto* Subject = FindIdentity(State->Identities, Read(Event.subject));
     const auto* Target = FindIdentity(State->Identities, Read(Event.target));
@@ -741,26 +747,73 @@ void URpgPlay::QueuePresentation(const rpgwire::Act& Event)
     TickPresentation(0.f);
 }
 
-void URpgPlay::ApplyRelocation(const FRpgShowStep& Step)
+void URpgPlay::ReserveRelocation(const FJsonObject& Payload)
 {
-    if (!State || !IsValid(Board) || !Step.Relocation) return;
+    // The encounter writes the mover's BOTH first, then contiguous witness
+    // versions of the same move. The Record stream includes all those versions;
+    // another BOTH with the same endpoints in this run is not another cut.
+    FString End;
+    if (!Payload.TryGetStringField(TEXT("end"), End) || End != TEXT("both")) return;
+    auto Position = [&Payload](const TCHAR* Field, FVector2D& At) {
+        const TSharedPtr<FJsonObject>* Value = nullptr;
+        return Payload.TryGetObjectField(Field, Value) && Value->IsValid()
+            && (*Value)->TryGetNumberField(TEXT("x"), At.X) && (*Value)->TryGetNumberField(TEXT("y"), At.Y);
+    };
+    FVector2D From, To;
+    if (!Position(TEXT("from"), From) || !Position(TEXT("to"), To)) return;
+    if (State->RelocationEnds && State->RelocationEnds->Key == From && State->RelocationEnds->Value == To) return;
+    State->RelocationEnds.Emplace(From, To);
+    // Use the record only to order the boundary. Only the matching seat story
+    // may supply the endpoints used for the presented transform.
+    Board->QueueRelocation(State->RecordCursor, From, To);
+    State->FloorCuts.Add({State->RecordCursor, Board->QueuedBoundary, {}, {}});
+    State->SightBoundary = Board->QueuedBoundary;
+    RefreshView();
+}
+
+bool URpgPlay::ApplyRelocation(const FRpgShowStep& Step)
+{
     using End = rpgwire::Relocation::End;
-    const FString Member = Step.Member;
+    const FString& Member = Step.Member;
     const auto& Relocation = *Step.Relocation;
+    const auto* Identity = FindIdentity(State->Identities, Member);
+    const ERpgSide Side = Identity ? SideOf(static_cast<int>(Identity->kind), !Identity->class_ref.empty(), !Identity->monster_ref.empty()) : ERpgSide::Npc;
+    if (!Board->TryRelocateFigure(Step.Id, Member, Relocation, Side, Identity)) return false;
     const bool Arrives = (Relocation.end == End::Both || Relocation.end == End::Arrived) && Relocation.to.has_value();
     if (!Arrives) State->WithheldRelocation.Add(Member);
     else State->WithheldRelocation.Remove(Member);
-    const auto* Identity = FindIdentity(State->Identities, Member);
-    const ERpgSide Side = Identity ? SideOf(static_cast<int>(Identity->kind), !Identity->class_ref.empty(), !Identity->monster_ref.empty()) : ERpgSide::Npc;
-    Board->RelocateFigure(Member, Relocation, Side, Identity);
+    return true;
 }
 
 void URpgPlay::TickPresentation(float DeltaSeconds)
 {
     if (!State || !bReady || bLeaving || !IsValid(Board)) return;
+    const FString Seat = Read(State->Options.member);
+    const FString* NextCut = Board->NextRelocationId();
+    // A story can be delayed, but once its ordered delivery passes a cut it
+    // cannot fill that cut. Don't wait forever or show the raw record endpoint.
+    if (NextCut && *NextCut < State->StoryCursor && !State->Presentation.HasRelocation(*NextCut, Seat))
+    {
+        InvalidateSeat(TEXT("Record relocation has no matching seat story"));
+        return;
+    }
     const FRpgShowFrame Before = State->Presentation.Frame();
+    bool bUnmatchedCut = false;
     const TArray<FRpgShowStep> Finished = State->Presentation.Tick(DeltaSeconds, RpgLook::kShowFadeSeconds, RpgLook::kShowWordsSeconds,
-        [this](const FRpgShowStep& Step) { ApplyRelocation(Step); });
+        [this, &Seat, &bUnmatchedCut](const FRpgShowStep& Step) {
+            if (Step.Member == Seat)
+            {
+                if (Step.Id > State->RecordCursor) return false;
+                bUnmatchedCut = !Board->MatchesRelocation(Step.Id, *Step.Relocation);
+                if (bUnmatchedCut) return false;
+            }
+            return ApplyRelocation(Step);
+        });
+    if (bUnmatchedCut)
+    {
+        InvalidateSeat(TEXT("Story relocation disagrees with its record cut"));
+        return;
+    }
     for (const FRpgShowStep& Step : Finished)
     {
         if (Step.Kind != ERpgShowStep::FadeIn || Step.Member.IsEmpty()) continue;
@@ -784,25 +837,26 @@ void URpgPlay::ReleaseFloor()
 {
     if (!bReady) return;
     // Act.id and RecordEvent.id share an ordered key space, not a counter.
-    // Wait for the record to reach the observation, then use the last own
-    // animated step at or before it. No path length, act adjacency or timer.
-    State->WalkCuts.RemoveAll([this](const auto& Cut) { return Cut.Landing <= Board->WalkLanded; });
+    // Wait for the record to reach the observation, then use the last queued
+    // own presentation boundary at or before it. No path length or timer.
+    State->FloorCuts.RemoveAll([this](const auto& Cut) { return Cut.Boundary <= Board->ReachedBoundary; });
     int32 Count = 0;
     for (auto& Batch : State->FloorAhead)
     {
         if (Batch.Id > State->RecordCursor) break;
-        uint64 At = Board->WalkLanded;
-        const FState::FWalkCut* Pending = nullptr;
-        for (const auto& Cut : State->WalkCuts)
+        uint64 At = Board->ReachedBoundary;
+        const FState::FFloorCut* Pending = nullptr;
+        for (const auto& Cut : State->FloorCuts)
         {
             if (Cut.Id > Batch.Id) break;
-            At = Cut.Landing; Pending = &Cut;
+            At = Cut.Boundary; Pending = &Cut;
         }
         const FString Cue = TEXT("Floor #") + Batch.Id.Right(8);
-        const FString Marker = Pending ? FString::Printf(TEXT("walk %s / landing %llu %s"),
-            *Pending->Act.Right(8), At, *CellText(Pending->To)) : At ? TEXT("already landed") : TEXT("no pending step");
+        const FString Marker = !Pending ? (At ? TEXT("already landed") : TEXT("no pending step")) :
+            Pending->WalkTo ? FString::Printf(TEXT("walk %s / landing %llu %s"), *Pending->Act.Right(8), At, *CellText(*Pending->WalkTo)) :
+            FString::Printf(TEXT("relocation #%s / boundary %llu"), *Pending->Id.Right(8), At);
         if (Pending) State->Trace.Add({Cue, TEXT("waiting"), Marker, {}});
-        Board->AtLanding(At, [Weak = TWeakObjectPtr<URpgPlay>(this), Cue, Marker, Cells = MoveTemp(Batch.Cells)] {
+        Board->AtBoundary(At, [Weak = TWeakObjectPtr<URpgPlay>(this), Cue, Marker, Cells = MoveTemp(Batch.Cells)] {
             auto* Play = Weak.Get();
             if (!Play || Play->bLeaving) return;
             auto& Known = Play->State->KnownCells;
@@ -832,7 +886,7 @@ void URpgPlay::RefreshView()
     State->bViewBusy = true;
     const auto Active = State;
     const TWeakObjectPtr<URpgPlay> Weak(this);
-    const uint64 Boundary = Board->WalkQueued;
+    const uint64 Boundary = Board->QueuedBoundary;
     const FString Cursor = Active->RecordCursor;
     Async(EAsyncExecution::ThreadPool, [Weak, Active, Boundary, Cursor]
     {
@@ -1250,7 +1304,7 @@ void URpgPlay::QueueView(uint64 Boundary, FViewFrame Frame)
         // reader. Fetch appearance, but never take placement from a roster.
         NeedIdentity |= Row.has_position && !State->Observed.Contains(Id) && !FindIdentity(State->Identities, Id);
         const uint64 ShowAt = Row.current_sight && Row.has_position ? Boundary : MemoryAt;
-        Board->AtLanding(ShowAt, [Weak, Id, Seen = MoveTemp(Row), Version] {
+        Board->AtBoundary(ShowAt, [Weak, Id, Seen = MoveTemp(Row), Version] {
             auto* Play = Weak.Get();
             if (!Play || Play->bLeaving || Play->State->ShownVersion.FindRef(Id) > Version) return;
             Play->State->ShownVersion.Add(Id, Version);
@@ -1261,7 +1315,7 @@ void URpgPlay::QueueView(uint64 Boundary, FViewFrame Frame)
     }
     if (NeedIdentity && State->Session) { State->bReadRoster = true; RefreshBoard(); }
     UE_LOG(LogRpgPlay, Display, TEXT("VIEW sightings=%d words=%d"), static_cast<int32>(Frame.Rows.size()), Count);
-    Board->AtLanding(Boundary, [Weak] { if (auto* Play = Weak.Get(); Play && !Play->bLeaving) Play->PublishStatus(); });
+    Board->AtBoundary(Boundary, [Weak] { if (auto* Play = Weak.Get(); Play && !Play->bLeaving) Play->PublishStatus(); });
 }
 
 void URpgPlay::ApplyObservedStanding(const FString& Id)
@@ -1362,7 +1416,7 @@ bool FRpgRejoinWhereTest::RunTest(const FString&)
     Play->InstallOpening(MoveTemp(Opening));
     Board->Tick(5.f);
     TestTrue(TEXT("retained walk and march are still, without fades or words on screen"),
-        At({-9,10}) && Board->WalkQueued == 0 && Play->State->Presentation.Frame() == FRpgShowFrame{});
+        At({-9,10}) && Board->QueuedBoundary == 0 && Play->State->Presentation.Frame() == FRpgShowFrame{});
     TestTrue(TEXT("retained walk, screen words and relocation remain readable"), Play->History->Num() == 3 &&
         (*Play->History)[0].bCatchUp && (*Play->History)[1].Words == Read(Words.words) && Play->History->Last().Kind == TEXT("Relocation"));
     TestFalse(TEXT("record-only movement supplies no other member's placement"), Board->HasFigure(TEXT("guard")) || Board->CellOf(TEXT("guard")));
@@ -1372,10 +1426,10 @@ bool FRpgRejoinWhereTest::RunTest(const FString&)
     TestTrue(TEXT("duplicate old movement and late joined_at leave the snapshot cell alone"), At({-9,10}) &&
         Board->CellOf(Seat) && *Board->CellOf(Seat) == FIntPoint(-9, 10) && Board->Waiting.IsEmpty());
     Play->AcceptRecord({Item::kEvent, "08", 0, "live", "moved", R"({"member":"me","position":{"x":-10,"y":11}})"});
-    const auto* Step = Board->Waiting.FindByPredicate([&](const FMotionStep& Move) { return Move.member == Seat; });
-    TestTrue(TEXT("genuinely new walk starts at the snapshot, never the old join"), Step && Step->from == FIntPoint(-9, 10));
+    const auto* Step = Board->Waiting.FindByPredicate([&](const auto& Move) { return Move.Step.member == Seat; });
+    TestTrue(TEXT("genuinely new walk starts at the snapshot, never the old join"), Step && Step->Step.from == FIntPoint(-9, 10));
     Board->Tick(0.f); Board->Tick(5.f);
-    TestTrue(TEXT("live walk moves the actor to the new cell"), At({-10,11}) && Board->WalkLanded == 1);
+    TestTrue(TEXT("live walk moves the actor to the new cell"), At({-10,11}) && Board->ReachedBoundary == 1);
 
     Play->AcceptRecord({Item::kEvent, "09", 0, {}, "exited", R"({"member":"me"})"});
     TestTrue(TEXT("a live seat change invalidates placement instead of reseating"), !Play->bReady && !Board->HasFigure(Seat));
@@ -1627,6 +1681,158 @@ bool FRpgShadowLayoutTest::RunTest(const FString& Parameters)
     Play->AcceptBeat(TEXT("cells_revealed"), TEXT("{\"scenery\":[{\"x\":1,\"y\":1}]}"), TEXT("fixture"));
     TestTrue(TEXT("layout is not a current sighting"), Board->HasShadow(Member));
     World->DestroyWorld(false);
+    return !HasAnyErrors();
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FRpgRelocationBoundaryTest, "RpgBoard.Show.FocusedRelocationOrdersMotionAndObservations", EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FRpgRelocationBoundaryTest::RunTest(const FString&)
+{
+    using Item = rpgwire::RecordBeat::Item;
+    using Kind = rpgwire::Act::Kind;
+    for (const bool StoryFirst : {false, true})
+    {
+        AddInfo(StoryFirst ? TEXT("Story first") : TEXT("Record first"));
+        UWorld* World = UWorld::CreateWorld(EWorldType::Game, false);
+        auto* Board = World->SpawnActor<ARpgBoard>();
+        auto* Play = URpgPlay::Create(Board, Board, {}, {}, {});
+        const FString Seat(TEXT("me"));
+        const FIntPoint Start(0,0), First(1,0), Departure(2,0), Arrival(9,9), Next(10,9), Last(11,9);
+        Play->State = MakeShared<URpgPlay::FState, ESPMode::ThreadSafe>(FRpgTarget{{},{},Seat,{}});
+        Play->bReady = true; Play->State->bRefreshing = true;
+        Play->State->KnownCells = {Start};
+        Board->SetFocus(Seat);
+        Board->PlaceFigure(Seat, ERpgSide::Player, Start);
+        Board->PlaceFigure(TEXT("other"), ERpgSide::Npc, {5,5});
+        Board->Cells.Add(Seat, Start);
+        Board->BuildFloor({Start}, Start);
+        auto At = [&](const FString& Member, FIntPoint Cell) {
+            const auto* Figure = Board->Figures.FindRef(Member).Get();
+            return Figure && FVector2D(Figure->GetActorLocation()).Equals(CentreOf(Cell), .01);
+        };
+        auto Move = [&](const char* Id, const char* Who, FIntPoint Cell) {
+            Play->AcceptRecord({Item::kEvent, Id, 0, "walk", "moved", Wire(FString::Printf(
+                TEXT("{\"member\":\"%s\",\"position\":{\"x\":%d,\"y\":%d}}"), *Read(Who), Cell.X, Cell.Y))});
+        };
+        auto Floor = [&](const char* Id, FIntPoint Cell) {
+            rpgwire::Act Observation;
+            Observation.id = Id; Observation.floor = rpgwire::FloorDiscovery{"me", {}, {{Cell.X,Cell.Y}}};
+            Play->AcceptDeliveredStory(Observation);
+        };
+        auto View = [&](uint64 Boundary, const char* Id, FIntPoint Cell) {
+            rpgwire::Sighting Seen;
+            Seen.id = Id; Seen.has_position = Seen.current_sight = true; Seen.cell = {Cell.X,Cell.Y};
+            Play->AcceptViewRead({}, Boundary, {{Seen}});
+        };
+        auto Present = [&] {
+            Floor("16", Departure);
+            rpgwire::Act Fade; Fade.subject = "me"; Fade.id = "17"; Fade.display = Kind::FadeOut;
+            Play->AcceptDeliveredStory(Fade);
+            rpgwire::Act Words = Fade; Words.id = "18"; Words.display = Kind::ScreenWords; Words.words = "The guards march you to the cells.";
+            Play->AcceptDeliveredStory(Words);
+            rpgwire::Act Cut = Fade; Cut.id = "20"; Cut.display = Kind::Relocate;
+            Cut.relocation.emplace(); Cut.relocation->end = rpgwire::Relocation::End::Both;
+            Cut.relocation->from.emplace(Departure.X, Departure.Y); Cut.relocation->to.emplace(Arrival.X, Arrival.Y);
+            Play->AcceptDeliveredStory(Cut);
+            Floor("23", Arrival);
+            Fade.id = "24"; Fade.display = Kind::FadeIn;
+            Play->AcceptDeliveredStory(Fade);
+        };
+
+        Move("10", "me", First);
+        Floor("11", First);
+        Play->AcceptRecord({Item::kEvent, "11", 0, "walk", "cells_revealed", "{}"});
+        View(Board->QueuedBoundary, "first", First);
+        Board->AtBoundary(Board->QueuedBoundary, [&] { TestTrue(TEXT("first callback sees the actual first footfall"), At(Seat, First)); });
+        Move("12", "other", {6,5});
+        Board->Tick(0.f); Board->Tick(.1f);
+        TestTrue(TEXT("setup: focused step is mid-transform"), !At(Seat, Start) && !At(Seat, First));
+        if (StoryFirst)
+        {
+            Present();
+            Board->Tick(RpgLook::kShowFadeSeconds + RpgLook::kShowWordsSeconds);
+            TestTrue(TEXT("story cannot jump past earlier record, even when the words finish"),
+                At(Seat, First) && Play->State->KnownCells.Contains(First) && Play->BuildPanel().Presentation.Fade == 1.f);
+        }
+
+        Move("15", "me", Departure);
+        Play->AcceptRecord({Item::kEvent, "16", 0, "walk", "cells_revealed", "{}"});
+        Board->AtBoundary(Board->QueuedBoundary, [&] { TestTrue(TEXT("queued departure step really lands before its callbacks"), At(Seat, Departure)); });
+        const std::string Endpoints = R"({"member":"me","end":"both","cause":"consequences:relocate","from":{"x":2,"y":0},"to":{"x":9,"y":9}})";
+        Play->AcceptRecord({Item::kEvent, "20", 0, "march", "relocated", Endpoints});
+        Play->AcceptRecord({Item::kEvent, "21", 0, "march", "relocated", Endpoints}); // another witness, not another cut
+        Play->AcceptRecord({Item::kEvent, "23", 0, "march", "cells_revealed", "{}"});
+        View(Board->QueuedBoundary, "arrival", Arrival);
+        bool CutReleased = false;
+        Board->AtBoundary(Board->QueuedBoundary, [&] { CutReleased = At(Seat, Arrival); });
+        Move("30", "me", Next); Move("40", "me", Last);
+        Play->AcceptRecord({Item::kEvent, "41", 0, "walk", "cells_revealed", "{}"});
+        const uint64 LaterBoundary = Board->QueuedBoundary;
+        View(LaterBoundary, "next", Last);
+        bool LaterReleased = false;
+        Board->AtBoundary(LaterBoundary, [&] { LaterReleased = At(Seat, Last); });
+        TestFalse(TEXT("record receipt alone discloses no unvisited floor or observation"),
+            Play->State->KnownCells.Contains(Departure) || Play->State->KnownCells.Contains(Arrival) || Play->State->Observed.Contains(TEXT("arrival")));
+
+        Board->Tick(.41f);
+        if (!StoryFirst)
+        {
+            Board->Tick(.41f); Board->Tick(.41f);
+            TestTrue(TEXT("newer record cannot start a walk while the story cut has not arrived"), At(Seat, Departure) && !CutReleased);
+            Present(); // older authoritative floor is late, but the departure was really visited
+            TestTrue(TEXT("late departure floor is released at the genuinely reached step"), Play->State->KnownCells.Contains(Departure));
+            Board->Tick(RpgLook::kShowFadeSeconds);
+        }
+        Floor("41", Last);
+        TestTrue(TEXT("unrelated mover finishes independently of the self cut"), At(TEXT("other"), {6,5}));
+        Board->Tick(StoryFirst ? .41f : RpgLook::kShowWordsSeconds);
+        TestTrue(TEXT("both earlier floor batches came from real visits"), Play->State->KnownCells.Contains(First) && Play->State->KnownCells.Contains(Departure));
+        TestTrue(TEXT("relocation releases its own floor and view at the disclosed arrival"),
+            At(Seat, Arrival) && CutReleased && Play->State->KnownCells.Contains(Arrival) && Play->State->Observed.Contains(TEXT("arrival")));
+        TestFalse(TEXT("newer view and floor are still waiting for actual footsteps"),
+            LaterReleased || Play->State->KnownCells.Contains(Last) || Play->State->Observed.Contains(TEXT("next")));
+        TestTrue(TEXT("relocation does not overwrite a newer authoritative walk endpoint"), Board->CellOf(Seat) && *Board->CellOf(Seat) == Last);
+        View(LaterBoundary, "delayed", Last); // read taken before the cut, returned after it
+        TestFalse(TEXT("a delayed newer read still waits on its own boundary"), Play->State->Observed.Contains(TEXT("delayed")));
+        Board->Tick(0.f); Board->Tick(.2f);
+        const auto* Walking = Board->Figures.FindRef(Seat).Get();
+        TestTrue(TEXT("newer walk starts at the arrival, not an earlier walk's endpoint"), Walking &&
+            FVector2D(Walking->GetActorLocation()).Equals((CentreOf(Arrival) + CentreOf(Next)) / 2., .01));
+        Board->Tick(.21f);
+        TestTrue(TEXT("first already-received newer walk lands"), At(Seat, Next) && !LaterReleased);
+        Board->Tick(.41f);
+        TestTrue(TEXT("second newer walk releases its own floor and both observations"), At(Seat, Last) && LaterReleased &&
+            Play->State->KnownCells.Contains(Last) && Play->State->Observed.Contains(TEXT("next")) && Play->State->Observed.Contains(TEXT("delayed")));
+        View(Board->QueuedBoundary, "current", Last);
+        TestTrue(TEXT("a current observation needs no compensating step"), Play->State->Observed.Contains(TEXT("current")));
+        World->DestroyWorld(false);
+    }
+
+    for (const bool bMissing : {true, false})
+    {
+        UWorld* World = UWorld::CreateWorld(EWorldType::Game, false);
+        auto* Board = World->SpawnActor<ARpgBoard>();
+        auto* Play = URpgPlay::Create(Board, Board, {}, {}, {});
+        Play->State = MakeShared<URpgPlay::FState, ESPMode::ThreadSafe>(FRpgTarget{{},{},TEXT("me"),{}});
+        Play->bReady = true;
+        Board->SetFocus(TEXT("me")); Board->PlaceFigure(TEXT("me"), ERpgSide::Player, {0,0});
+        Play->AcceptRecord({Item::kEvent, "20", 0, "march", "relocated",
+            R"({"member":"me","end":"both","from":{"x":0,"y":0},"to":{"x":9,"y":9}})"});
+        bool Released = false;
+        Board->AtBoundary(Board->QueuedBoundary, [&] { Released = true; });
+        rpgwire::Act Story;
+        Story.id = bMissing ? "21" : "20";
+        if (!bMissing)
+        {
+            Story.display = Kind::Relocate; Story.subject = "me";
+            Story.relocation.emplace(); Story.relocation->end = rpgwire::Relocation::End::Both;
+            Story.relocation->from.emplace(0,0); Story.relocation->to.emplace(10,9);
+        }
+        Play->AcceptDeliveredStory(Story);
+        Board->Tick(0.f);
+        TestTrue(bMissing ? TEXT("story passed a missing cut: require a new snapshot") : TEXT("story disagrees with cut: require a new snapshot"),
+            !Play->bReady && !Board->HasFigure(TEXT("me")) && !Released);
+        World->DestroyWorld(false);
+    }
     return !HasAnyErrors();
 }
 
