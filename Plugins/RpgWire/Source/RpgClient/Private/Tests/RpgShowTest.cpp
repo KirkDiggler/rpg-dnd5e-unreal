@@ -38,8 +38,10 @@ bool FShowPlaybackOrderTest::RunTest(const FString&)
     TestTrue(TEXT("relocation keeps the moved identity"), Playback.Enqueue(Move));
     TestTrue(TEXT("fade in is queued after the relocation"), Playback.Enqueue(Show(rpgwire::Act::Kind::FadeIn)));
 
-    Advance(0.2f);
-    TestTrue(TEXT("the live view is part way to black before the words"), Playback.Frame().Fade > 0.f && Playback.Frame().Fade < 1.f && !Playback.Frame().bWords);
+    Advance(0.1f);
+    TestTrue(TEXT("fade out is a quarter toward black"), FMath::IsNearlyEqual(Playback.Frame().Fade, 0.25f) && !Playback.Frame().bWords);
+    Advance(0.1f);
+    TestTrue(TEXT("fade out reaches half black"), FMath::IsNearlyEqual(Playback.Frame().Fade, 0.5f) && !Playback.Frame().bWords);
     Advance(0.2f);
     TestTrue(TEXT("the authored words are readable on the black screen"), Playback.Frame().Fade == 1.f && Playback.Frame().bWords &&
         Playback.Frame().Words == TEXT("The guards march you to the cells.") && Relocated.IsEmpty());
@@ -47,7 +49,9 @@ bool FShowPlaybackOrderTest::RunTest(const FString&)
     TestTrue(TEXT("the move follows words and is not a walk"), Relocated.Num() == 1 && Relocated[0].Member == TEXT("bard") &&
         Relocated[0].Relocation && Relocated[0].Relocation->from == rpgwire::Relocation::Position(-3.0, 4.0) &&
         Relocated[0].Relocation->to == rpgwire::Relocation::Position(-9.0, 10.0) && Playback.Frame().Fade == 1.f && !Playback.Frame().bWords);
-    Advance(0.4f);
+    Advance(0.1f);
+    TestTrue(TEXT("fade in is three quarters black"), FMath::IsNearlyEqual(Playback.Frame().Fade, 0.75f) && !Playback.Frame().bWords);
+    Advance(0.3f);
     TestTrue(TEXT("the live view returns only after the delivered fade in"), Playback.IsIdle() && Playback.Frame().Fade == 0.f && !Playback.Frame().bWords);
     return !HasAnyErrors();
 }
