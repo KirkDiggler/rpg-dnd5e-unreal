@@ -55,6 +55,7 @@ public:
         std::string session;
         std::string player_id; // the development scheme: the client sends "Dev <player id>"
         std::string member;    // the seat gate; empty names no seat (development mode only)
+        std::string after_id;  // completed record cursor; empty starts with retained history
     };
 
     using OnBeat = std::function<void(const RecordBeat&)>;

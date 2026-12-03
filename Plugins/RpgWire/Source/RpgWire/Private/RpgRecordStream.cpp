@@ -45,6 +45,7 @@ void RecordStream::Run()
 
     v2::StreamRecordRequest request;
     request.set_session(options_.session);
+    request.set_after_id(options_.after_id);
     if (!options_.member.empty())
     {
         request.set_member(options_.member);

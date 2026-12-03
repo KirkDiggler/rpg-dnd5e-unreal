@@ -4,12 +4,14 @@
 #include "UObject/Object.h"
 #include "RpgRestartPrompt.h"
 #include "RpgInspection.h"
+#include "RpgShow.h"
 #include "RpgPlay.generated.h"
 
 RPGBOARD_API DECLARE_LOG_CATEGORY_EXTERN(LogRpgPlay, Log, All);
 
+class FJsonObject;
 class ARpgBoard;
-namespace rpgwire { struct Act; }
+namespace rpgwire { struct Act; struct SeatOpening; struct RecordBeat; }
 
 struct FRpgVerbButton
 {
@@ -99,6 +101,7 @@ struct FRpgPanelModel
     ERpgRestart Restart = ERpgRestart::Hidden;
     FString RestartError;
     FRpgRollCard Roll;
+    FRpgShowFrame Presentation;
 };
 
 struct RPGBOARD_API FRpgTarget
@@ -170,6 +173,10 @@ private:
     friend class FInspectorFloorTest;
     uint64 BeginRoll(const FString& Target);
     void AcceptStory(const rpgwire::Act& Event);
+    void QueuePresentation(const rpgwire::Act& Event);
+    void TickPresentation(float DeltaSeconds);
+    void ReserveRelocation(const FJsonObject& Payload);
+    bool ApplyRelocation(const FRpgShowStep& Step);
     void ApplyObservedStanding(const FString& Id);
     friend class FRpgFloorLandingsTest;
     void AcceptViewRead(const FString& Ahead, uint64 Boundary, FViewFrame Frame);
@@ -192,6 +199,8 @@ private:
     void AddRecord(const FString& Line);
     FRpgPanelModel BuildPanel() const;
 #if WITH_DEV_AUTOMATION_TESTS
+    friend class FRpgMarchPresentationTest;
+    friend class FRpgRelocationBoundaryTest;
     friend class FTwoSayTargetsTest;
     friend class FTargetRingsTest;
     friend class FRpgPanelAttackTest;
@@ -201,17 +210,20 @@ private:
 #endif
     TFunction<void()> OnFirstJoin;
     bool bJoining = false;
-    bool bJoined = false;
     bool bReady = false;
     bool bActing = false;
     int32 ArmedVerb = 0;
     void SetActingFromTurn();
     friend class FRpgShadowSightingTest;
     friend class FRpgShadowLayoutTest;
+    friend class FRpgRejoinWhereTest;
     bool bLeaving = false;
 
     void AcceptBeat(const FString& Beat, const FString& Fields, const FString& Act);
-    void TryReady();
+    void AcceptRecord(const rpgwire::RecordBeat& Beat);
+    void AcceptDeliveredStory(rpgwire::Act Event);
+    void InstallOpening(rpgwire::SeatOpening Opening);
+    void InvalidateSeat(const FString& Why);
     void ApplySight(const TArray<FString>& Gained, const TArray<FString>& Lost);
     void RefreshBoard();
     void RefreshView();

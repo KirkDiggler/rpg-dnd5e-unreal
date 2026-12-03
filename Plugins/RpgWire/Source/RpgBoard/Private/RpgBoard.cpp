@@ -24,6 +24,7 @@
 #include "Components/SkeletalMeshComponent.h"
 #include "ProceduralMeshComponent.h"
 #include "RpgPlay.h"
+#include "RpgSession.h"
 #include "Serialization/JsonSerializer.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
@@ -87,6 +88,21 @@ namespace
     FVector At(const FIntPoint& Cell, double Z)
     {
         return FVector(CentreOf(Cell), Z);
+    }
+
+    FVector At(const rpgwire::Relocation::Position& Position, double Z)
+    {
+        constexpr double Sqrt3 = 1.7320508075688772;
+        return FVector(Sqrt3 * 100.0 * (Position.first + Position.second / 2.0), 150.0 * Position.second, Z);
+    }
+
+    bool ReadCell(const rpgwire::Relocation::Position& Position, FIntPoint& Cell)
+    {
+        const int32 X = FMath::RoundToInt(Position.first);
+        const int32 Y = FMath::RoundToInt(Position.second);
+        if (!FMath::IsNearlyEqual(Position.first, static_cast<double>(X)) || !FMath::IsNearlyEqual(Position.second, static_cast<double>(Y))) return false;
+        Cell = {X,Y};
+        return true;
     }
 
     struct FShape
@@ -459,12 +475,87 @@ void ARpgBoard::SetObservedCell(const FString& Member, const FIntPoint& Cell)
     if (auto* Figure = Figures.FindRef(Member).Get()) Figure->SetActorLocation(At(Cell, Figure->GetActorLocation().Z));
 }
 
+const FString* ARpgBoard::NextRelocationId() const
+{
+    const auto* Next = Waiting.FindByPredicate([](const FQueuedMotion& Motion) { return Motion.Cut.IsSet(); });
+    return Next ? &Next->Cut->Id : nullptr;
+}
+
+bool ARpgBoard::MatchesRelocation(const FString& Id, const rpgwire::Relocation& Relocation) const
+{
+    if (Id.IsEmpty() || Relocation.end != rpgwire::Relocation::End::Both || !Relocation.from || !Relocation.to) return false;
+    return Waiting.ContainsByPredicate([&](const FQueuedMotion& Motion) {
+        return Motion.Cut && Motion.Cut->Id == Id &&
+            Motion.Cut->From == FVector2D(Relocation.from->first, Relocation.from->second) &&
+            Motion.Cut->To == FVector2D(Relocation.to->first, Relocation.to->second);
+    });
+}
+
+bool ARpgBoard::TryRelocateFigure(const FString& Id, const FString& Member, const rpgwire::Relocation& Relocation, ERpgSide Side, const rpgwire::Member* Identity)
+{
+    using End = rpgwire::Relocation::End;
+    if (Relocation.end != End::Both && Relocation.end != End::Left && Relocation.end != End::Arrived) return true;
+    // The endpoints describe a cut, not a path. A missing arrival is never
+    // the origin: withdraw the stale body rather than drawing a destination.
+    const bool Arrives = (Relocation.end == End::Both || Relocation.end == End::Arrived) && Relocation.to.has_value();
+    int32 Cut = INDEX_NONE;
+    if (Member == FocusMember)
+    {
+        // The record inserted the cut between older and newer motion. Never
+        // cancel either: only present once the older transforms have finished.
+        if (!Arrives || Playing.Contains(Member)) return false;
+        Cut = Waiting.IndexOfByPredicate([&](const FQueuedMotion& Motion) {
+            return Motion.Step.member == Member && Motion.Step.kind != FMotionStep::Kind::Turn;
+        });
+        if (Cut == INDEX_NONE || !Waiting[Cut].Cut || Waiting[Cut].Cut->Id != Id || Waiting[Cut].Boundary != ReachedBoundary + 1) return false;
+    }
+    else StopMotion(Member);
+    ClearShadow(Member);
+    if (!Arrives)
+    {
+        RemoveFigure(Member);
+        Cells.Remove(Member);
+        return true;
+    }
+
+    const auto& To = *Relocation.to;
+    FIntPoint Cell;
+    const bool OnCell = ReadCell(To, Cell);
+    if (!HasFigure(Member))
+    {
+        // A relocation identifies one existing member; it is not permission
+        // to invent an appearance for an identity the seat has never learned.
+        if (!Identity) return Cut == INDEX_NONE;
+        PlaceFigure(Member, Side, OnCell ? Cell : FIntPoint::ZeroValue, Identity);
+    }
+    AActor* Figure = Figures.FindRef(Member);
+    if (!IsValid(Figure)) return Cut == INDEX_NONE;
+    Figure->SetActorLocation(At(To, Figure->GetActorLocation().Z));
+    // Cells is the record's motion ledger, not this actor's presented pose.
+    if (Cut == INDEX_NONE || !Waiting.ContainsByPredicate([&](const FQueuedMotion& Motion) {
+        return !Motion.Cut && Motion.Step.member == Member && Motion.Step.kind == FMotionStep::Kind::Walk;
+    }))
+    {
+        if (OnCell) Cells.Add(Member, Cell);
+        else Cells.Remove(Member);
+    }
+    if (Cut != INDEX_NONE)
+    {
+        ReachedBoundary = Waiting[Cut].Boundary;
+        Waiting.RemoveAt(Cut);
+        ReleaseBoundaries();
+    }
+    UpdateMarker();
+    PositionTargetRings();
+    return true;
+}
+
 void ARpgBoard::StopMotion(const FString& Member)
 {
     Playing.Remove(Member);
-    Waiting.RemoveAll([&Member](const FMotionStep& Step)
+    Waiting.RemoveAll([&Member](const FQueuedMotion& Motion)
     {
-        return Step.member == Member && Step.kind != FMotionStep::Kind::Turn;
+        return Motion.Step.member == Member && Motion.Step.kind != FMotionStep::Kind::Turn;
     });
 }
 
@@ -634,18 +725,39 @@ void ARpgBoard::ApplyWalls(const TArray<FRpgWall>& InWalls)
 void ARpgBoard::Enqueue(const TArray<FMotionStep>& Steps)
 {
     for (const auto& Step : Steps)
-        if (Step.kind == FMotionStep::Kind::Walk && Step.member == FocusMember) ++WalkQueued;
-    Waiting.Append(Steps);
+    {
+        const uint64 Boundary = Step.kind == FMotionStep::Kind::Walk && Step.member == FocusMember ? ++QueuedBoundary : 0;
+        Waiting.Add({Step, Boundary, {}});
+    }
 }
 
-void ARpgBoard::AtLanding(uint64 Step, TFunction<void()> Show)
+void ARpgBoard::QueueRelocation(const FString& Id, FVector2D From, FVector2D To)
 {
-    if (Step <= WalkLanded) { Show(); return; }
-    Landings.Add({Step, MoveTemp(Show)});
+    FMotionStep Placeholder;
+    Placeholder.member = FocusMember;
+    Waiting.Add({MoveTemp(Placeholder), ++QueuedBoundary, FRelocationCut{Id, From, To}});
 }
 
-void ARpgBoard::BeginMotion(const FMotionStep& Step)
+void ARpgBoard::AtBoundary(uint64 Boundary, TFunction<void()> Show)
 {
+    if (Boundary <= ReachedBoundary) { Show(); return; }
+    BoundaryCallbacks.Add({Boundary, MoveTemp(Show)});
+}
+
+void ARpgBoard::ReleaseBoundaries()
+{
+    for (int32 I = 0; I < BoundaryCallbacks.Num();)
+    {
+        if (BoundaryCallbacks[I].Boundary > ReachedBoundary) { ++I; continue; }
+        auto Show = MoveTemp(BoundaryCallbacks[I].Show);
+        BoundaryCallbacks.RemoveAt(I);
+        Show();
+    }
+}
+
+void ARpgBoard::BeginMotion(const FQueuedMotion& Queued)
+{
+    const FMotionStep& Step = Queued.Step;
     if (Step.kind == FMotionStep::Kind::Turn)
     {
         MoveMarkerTo(Step.member);
@@ -655,6 +767,7 @@ void ARpgBoard::BeginMotion(const FMotionStep& Step)
     if (!IsValid(Figure)) return;
     FMotion& Motion = Playing.Add(Step.member);
     Motion.Step = Step;
+    Motion.Boundary = Queued.Boundary;
     Motion.Start = Figure->GetActorLocation();
     Motion.End = At(Step.to, Motion.Start.Z);
     if (Step.kind == FMotionStep::Kind::Swing)
@@ -691,31 +804,34 @@ void ARpgBoard::Tick(float DeltaSeconds)
             : Motion.Start + Motion.End * (Alpha == 1.0 ? 0.0 : FMath::Sin(Alpha * PI) * kLungeCm));
         if (Alpha == 1.0)
         {
-            if (Walk && It.Key() == FocusMember) ++WalkLanded;
+            if (Motion.Boundary) ReachedBoundary = Motion.Boundary;
             It.RemoveCurrent();
         }
     }
-    for (int32 I = 0; I < Landings.Num();)
-    {
-        if (Landings[I].Step > WalkLanded) { ++I; continue; }
-        auto Show = MoveTemp(Landings[I].Show);
-        Landings.RemoveAt(I);
-        Show();
-    }
+    ReleaseBoundaries();
+    bool bFocusHeld = false;
     for (int32 Index = 0; Index < Waiting.Num();)
     {
-        const FMotionStep& Step = Waiting[Index];
-        if (Step.kind != FMotionStep::Kind::Turn && Playing.Contains(Step.member))
+        const FQueuedMotion& Queued = Waiting[Index];
+        if (Queued.Cut)
+        {
+            bFocusHeld = true;
+            ++Index;
+            continue;
+        }
+        const FMotionStep& Step = Queued.Step;
+        if (Step.kind != FMotionStep::Kind::Turn && (Playing.Contains(Step.member) || (bFocusHeld && Step.member == FocusMember)))
         {
             ++Index;
             continue;
         }
-        BeginMotion(Step);
+        BeginMotion(Queued);
         Waiting.RemoveAt(Index);
     }
     UpdateMarker();
     PositionTargetRings();
     TickCamera(DeltaSeconds);
+    if (OnPresentationTick) OnPresentationTick(DeltaSeconds);
 }
 
 const FIntPoint* ARpgBoard::CellOf(const FString& Member) const { return Cells.Find(Member); }
@@ -755,7 +871,7 @@ void ARpgBoard::Clear()
 {
     PendingWalls.Reset();
     SetTargetRings({}, {});
-    Landings.Reset(); WalkQueued = WalkLanded = 0;
+    BoundaryCallbacks.Reset(); QueuedBoundary = ReachedBoundary = 0;
     Waiting.Reset();
     Playing.Reset();
     Cells.Reset();

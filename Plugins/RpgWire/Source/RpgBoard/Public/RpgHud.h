@@ -45,6 +45,9 @@ private:
     TSharedPtr<SWidget> LobbyScreen;
     FString LobbyRectName, JoinCodeInput;
     TSharedPtr<SVerticalBox> Rows, RestartBox;
+    TSharedPtr<class SBorder> ScreenOverlay;
+    TSharedPtr<class STextBlock> ScreenWords;
+    FRpgShowFrame Presentation;
     ERpgRestart RestartStage = ERpgRestart::Hidden;
     FString RestartMessage;
     void ShowRestart(const FRpgPanelModel& Model);
@@ -68,6 +71,7 @@ private:
     friend class FBarBottomTest;
     friend class FPanelDebugTabTest;
     friend class FCommitRightTest;
+    friend class FRpgScreenViewportTest;
 #endif
     TSharedPtr<FRpgPanelModel> Panel;
     TArray<TPair<FString, TSharedPtr<SButton>>> Buttons;
