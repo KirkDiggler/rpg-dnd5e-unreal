@@ -47,7 +47,9 @@ private:
     TSharedPtr<const TArray<FRpgStoryEntry>> Source;
     TArray<FString> DebugLines;
     int32 Count = 0, Selected = INDEX_NONE;
-    bool bOpen = false, bDebugAllowed = false, bDebug = false;
+    bool bOpen = false, bDebugAllowed = false, bDebug = false, bShowAll = false;
+    int32 VisibleCount = 0;
+    void RenderEntries();
     void Rebuild();
     void AddEntry(int32 Index);
     TSharedRef<SWidget> Cue(const FRpgStoryEntry& Entry);

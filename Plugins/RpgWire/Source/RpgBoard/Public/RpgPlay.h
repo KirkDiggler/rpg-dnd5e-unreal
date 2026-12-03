@@ -47,6 +47,7 @@ struct FRpgStoryEntry
     FString Group, Who, Kind, Sentence, Words, OtherRoll;
     TOptional<FRpgStoryCheck> Check;
     bool bCue = false;
+    bool bRoutine = false; // visibility only; the seat retains the original row
     FString ReplyMember; // stable subject of live speech addressed to this seat
     bool bCatchUp = false;
     bool bSpeech = false; // a disclosed utterance, not narration or a check

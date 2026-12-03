@@ -3,11 +3,14 @@
 #include "RpgDescribe.h"
 #include "RpgSession.h"
 #include "Input/Events.h"
+#include "Framework/Application/SlateApplication.h"
 #include "Layout/ArrangedChildren.h"
 #include "Misc/AutomationTest.h"
 #include "Widgets/Input/SButton.h"
+#include "Widgets/Input/SCheckBox.h"
 #include "Widgets/Layout/SScrollBox.h"
 #include "Widgets/Text/STextBlock.h"
+#include "Widgets/SWindow.h"
 
 namespace
 {
@@ -211,5 +214,107 @@ bool FLocalEscapeTest::RunTest(const FString&)
     TestTrue(TEXT("the open reader consumes Esc"), View->OnPreviewKeyDown({}, Escape).IsEventHandled());
     TestFalse(TEXT("reader closed"), View->IsReaderOpen());
     return TestFalse(TEXT("closed reader leaves the next Esc to the seat"), View->OnPreviewKeyDown({}, Escape).IsEventHandled());
+}
+
+template <typename T> static void MarkGenericHearing(T& Act)
+{
+    if constexpr (requires { Act.generic_hearing = true; }) Act.generic_hearing = true;
+}
+static TSharedPtr<SCheckBox> FindCheckbox(SWidget& Widget)
+{
+    if (Widget.GetType() == TEXT("SCheckBox")) return StaticCastSharedRef<SCheckBox>(Widget.AsShared());
+    if (auto* Children = Widget.GetChildren()) for (int32 I=0; I<Children->Num(); ++I)
+        if (auto Found=FindCheckbox(*Children->GetChildAt(I))) return Found;
+    return {};
+}
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FHistoryFilterTest,"RpgBoard.History.SeatFilterAndExactPreview",EAutomationTestFlags::EditorContext|EAutomationTestFlags::EngineFilter)
+bool FHistoryFilterTest::RunTest(const FString&)
+{
+    auto View=SNew(SRpgHistoryView); auto Rows=MakeShared<TArray<FRpgStoryEntry>>();
+    rpgwire::Act Wait; Wait.display=rpgwire::Act::Kind::Stay; Wait.subject="me"; Wait.verb="wait";
+    AppendEvent(*Rows,Wait,TEXT("me"));
+    rpgwire::Act Hear; Hear.display=rpgwire::Act::Kind::Speech; Hear.text="You hear a voice"; MarkGenericHearing(Hear);
+    AppendEvent(*Rows,Hear,TEXT("me"));
+    rpgwire::Act Speech; Speech.display=rpgwire::Act::Kind::Speech; Speech.words="Anonymous words"; Speech.catch_up=true;
+    AppendEvent(*Rows,Speech,TEXT("me"));
+    Speech.subject="guard"; Speech.target="me"; Speech.member_address=true; Speech.words="Addressed hail";
+    AppendEvent(*Rows,Speech,TEXT("me"));
+    rpgwire::Act Move; Move.display=rpgwire::Act::Kind::Relocate; Move.words="The stairs turn"; Move.subject="me";
+    AppendEvent(*Rows,Move,TEXT("me"));
+    View->Sync(Rows,{},false,{TEXT("guard")});
+    TestEqual(TEXT("hidden rows are not preview cues"),View->PreviewCount(),3);
+    auto Cue=SpokenButton(*View,TEXT("Relocation"));
+    if (!TestTrue(TEXT("relocation preview"),Cue.IsValid())) return false;
+    Cue->SimulateClick(); TestEqual(TEXT("preview opens exact original index"),View->SelectedEntry(),4);
+    auto List=ReaderList(*View); if (!TestTrue(TEXT("reader list"),List.IsValid())) return false;
+    TArray<FString> Text; VisibleText(*List,Text);
+    TestFalse(TEXT("wait hidden"),Text.Contains((*Rows)[0].Sentence));
+    TestFalse(TEXT("generic hearing hidden"),Text.Contains((*Rows)[1].Sentence));
+    TestTrue(TEXT("anonymous disclosed words retained"),Text.Contains((*Rows)[2].Sentence));
+    TestTrue(TEXT("addressed hail retained"),Text.Contains((*Rows)[3].Sentence));
+    TestTrue(TEXT("authored relocation retained"),Text.Contains((*Rows)[4].Sentence));
+    AppendEvent(*Rows,Wait,TEXT("me")); Speech.words="Appended words"; AppendEvent(*Rows,Speech,TEXT("me")); View->Sync(Rows,{},false,{TEXT("guard")});
+    Text.Reset(); VisibleText(*List,Text);
+    TestEqual(TEXT("only appended words appear"),Text.FilterByPredicate([&](const FString& S){return S==(*Rows)[0].Sentence;}).Num(),0);
+    TestTrue(TEXT("open reader appends visible row"),Text.Contains((*Rows).Last().Sentence));
+    auto Check=FindCheckbox(*View); if (!TestTrue(TEXT("show all checkbox"),Check.IsValid())) return false;
+    Check->ToggleCheckedState(); List=ReaderList(*View); Text.Reset(); VisibleText(*List,Text);
+    int32 W=Text.IndexOfByKey((*Rows)[0].Sentence), H=Text.IndexOfByKey((*Rows)[1].Sentence), A=Text.IndexOfByKey((*Rows)[2].Sentence);
+    TestTrue(TEXT("restores original order"),W!=INDEX_NONE && H>W && A>H);
+    TestEqual(TEXT("selection stays original"),View->SelectedEntry(),4);
+    Check=FindCheckbox(*View); Check->ToggleCheckedState(); List=ReaderList(*View); Text.Reset(); VisibleText(*List,Text);
+    TestFalse(TEXT("round trip hides wait again"),Text.Contains((*Rows)[0].Sentence));
+    TestFalse(TEXT("catchup never offers Reply"),SpokenButton(*View,TEXT("Reply")).IsValid());
+    auto NewRows=MakeShared<TArray<FRpgStoryEntry>>(); AppendEvent(*NewRows,Wait,TEXT("me")); View->Sync(NewRows,{},false);
+    TestFalse(TEXT("new seat closes reader"),View->IsReaderOpen());
+    View->Open(INDEX_NONE); List=ReaderList(*View); Text.Reset(); VisibleText(*List,Text);
+    TestFalse(TEXT("new seat starts filtered"),Text.Contains((*NewRows)[0].Sentence));
+    TestTrue(TEXT("hidden-only state is explained"),Text.Contains(TEXT("No events to show.")));
+    Check=FindCheckbox(*View); Check->ToggleCheckedState(); List=ReaderList(*View); Text.Reset(); VisibleText(*List,Text);
+    TestTrue(TEXT("hidden-only history can be revealed"),Text.Contains((*NewRows)[0].Sentence));
+    View->Sync(MakeShared<TArray<FRpgStoryEntry>>(),{},false); View->Open(INDEX_NONE);
+    List=ReaderList(*View); Text.Reset(); VisibleText(*List,Text);
+    TestTrue(TEXT("empty history has its own message"),Text.Contains(TEXT("No story yet.")));
+    return !HasAnyErrors();
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FHistoryNonRoutineTest,"RpgBoard.History.NonRoutineStoriesRemainVisible",EAutomationTestFlags::EditorContext|EAutomationTestFlags::EngineFilter)
+bool FHistoryNonRoutineTest::RunTest(const FString&)
+{
+    auto View=SNew(SRpgHistoryView); auto Rows=MakeShared<TArray<FRpgStoryEntry>>();
+    rpgwire::Act A; A.display=rpgwire::Act::Kind::Narration; A.words="A bell tolls"; AppendEvent(*Rows,A,TEXT("me"));
+    A={}; A.subject="guard"; A.verb="move"; A.text="Guard cannot pass"; AppendEvent(*Rows,A,TEXT("me"));
+    A={}; A.display=rpgwire::Act::Kind::Stay; A.subject="guard"; A.text="Guard stays to protect you"; AppendEvent(*Rows,A,TEXT("me"));
+    A={}; A.display=rpgwire::Act::Kind::Speech; A.subject="guard"; AppendEvent(*Rows,A,TEXT("me"));
+    A={}; A.display=rpgwire::Act::Kind::Speech; A.target="me"; AppendEvent(*Rows,A,TEXT("me"));
+    View->Sync(Rows,{},false); View->Open(INDEX_NONE); auto List=ReaderList(*View);
+    if (!TestTrue(TEXT("reader"),List.IsValid())) return false;
+    TArray<FString> Text; VisibleText(*List,Text);
+    for (const auto& Row : *Rows) TestTrue(*FString::Printf(TEXT("visible: %s"),*Row.Sentence),Text.Contains(Row.Sentence));
+    return !HasAnyErrors();
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FHistoryFilterFocusTest,"RpgBoard.History.CheckboxRetainsKeyboardFocus",EAutomationTestFlags::EditorContext|EAutomationTestFlags::EngineFilter)
+bool FHistoryFilterFocusTest::RunTest(const FString&)
+{
+    auto View=SNew(SRpgHistoryView); auto Window=SNew(SWindow).ClientSize(FVector2D(600,600))[View];
+    auto& Slate=FSlateApplication::Get(); Slate.AddWindow(Window,false);
+    auto Rows=MakeShared<TArray<FRpgStoryEntry>>(); rpgwire::Act Wait;
+    Wait.display=rpgwire::Act::Kind::Stay; Wait.subject="me"; AppendEvent(*Rows,Wait,TEXT("me"));
+    View->Sync(Rows,{},false); View->Open(INDEX_NONE);
+    auto Check=FindCheckbox(*View);
+    if (TestTrue(TEXT("checkbox exists in window"),Check.IsValid()))
+    {
+        Slate.SetKeyboardFocus(Check);
+        TestTrue(TEXT("windowed checkbox has focus before toggle"),Check->HasKeyboardFocus());
+        Check->ToggleCheckedState();
+        TestTrue(TEXT("the same checkbox remains in the widget tree"),FindCheckbox(*View)==Check);
+        TestTrue(TEXT("checkbox retains focus after toggle"),Check->HasKeyboardFocus());
+        View->Sync(MakeShared<TArray<FRpgStoryEntry>>(),{},false);
+        auto Title=SpokenButton(*View,TEXT("Just happened"));
+        TestTrue(TEXT("new seat returns focus to the reader button"),Title.IsValid() && Title->HasKeyboardFocus());
+    }
+    Slate.DestroyWindowImmediately(Window);
+    return !HasAnyErrors();
 }
 #endif
