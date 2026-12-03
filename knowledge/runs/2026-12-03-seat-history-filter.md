@@ -1,5 +1,5 @@
 ## Shipped
-- The compact preview and local reader filter routine waits and generic hearing while retaining each seat story row and its source index; Show all events restores rows in delivered order, separate from developer Debug. [Issue #52](https://github.com/KirkDiggler/rpg-dnd5e-unreal/issues/52)
+- The compact preview and local reader filter routine waits and generic hearing while retaining each seat story row and its source index; Show all events restores rows in delivered order, separate from developer Debug. [PR #58](https://github.com/KirkDiggler/rpg-dnd5e-unreal/pull/58)
 
 ## Decided
 - Use the seat's typed speech presence and existing typed wait classification, not sentence matching; disclosed words, names, addresses, rolls, narration and relocation remain visible. The checkbox changes visibility only, and a new reader starts filtered. [Issue #52](https://github.com/KirkDiggler/rpg-dnd5e-unreal/issues/52)
