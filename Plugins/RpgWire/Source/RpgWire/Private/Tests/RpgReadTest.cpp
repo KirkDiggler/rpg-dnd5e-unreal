@@ -317,4 +317,33 @@ RPG_LOBBY_READER(FRpgReadDungeonTest, "ReadDungeonCarriesKeyAndName")
     return !HasAnyErrors();
 }
 #undef RPG_LOBBY_READER
+
+template <typename T> static bool GenericHearing(const T& Act)
+{
+    if constexpr (requires { Act.generic_hearing; }) return Act.generic_hearing;
+    return false;
+}
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FReadHearingFilterTest, "RpgWire.Read.GenericHearingIsASeatFact", EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FReadHearingFilterTest::RunTest(const FString&)
+{
+    namespace v2=dnd5e::api::session::v1alpha2;
+    v2::Act Wire; rpgwire::Act Out; auto* Speech=Wire.mutable_speech();
+    Speech->set_loudness(v2::LOUDNESS_SHOUT); rpgwire::ReadAct(Wire,Out);
+    TestTrue(TEXT("anonymous undisclosed speech is generic hearing"),GenericHearing(Out));
+    Speech->set_words("Anonymous words"); rpgwire::ReadAct(Wire,Out);
+    TestFalse(TEXT("anonymous disclosed words are not generic"),GenericHearing(Out));
+    Speech->set_words(""); rpgwire::ReadAct(Wire,Out);
+    TestFalse(TEXT("present empty words are not absent words"),GenericHearing(Out));
+    Speech->clear_words(); Speech->mutable_speaker()->set_id("guard"); rpgwire::ReadAct(Wire,Out);
+    TestFalse(TEXT("named speaker is not generic"),GenericHearing(Out));
+    Speech->clear_speaker(); Speech->mutable_spoken_to()->set_id("me"); rpgwire::ReadAct(Wire,Out);
+    TestFalse(TEXT("addressed speech is not generic"),GenericHearing(Out));
+    Speech->clear_spoken_to(); Speech->mutable_roll()->set_total(12); rpgwire::ReadAct(Wire,Out);
+    TestFalse(TEXT("disclosed roll is not generic"),GenericHearing(Out));
+    auto* Stay=Wire.mutable_stay(); Stay->mutable_member()->set_id("guard"); Stay->set_cause("patrol:blocked"); Wire.set_verb("move"); rpgwire::ReadAct(Wire,Out);
+    TestTrue(TEXT("non-wait stay is not classified as wait"),Out.display != rpgwire::Act::Kind::Stay);
+    Stay->set_cause("encounter:intent:wait"); rpgwire::ReadAct(Wire,Out);
+    TestTrue(TEXT("typed wait is classified as wait"),Out.display == rpgwire::Act::Kind::Stay);
+    return !HasAnyErrors();
+}
 #endif

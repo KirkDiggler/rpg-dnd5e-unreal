@@ -106,6 +106,8 @@ void AppendEvent(TArray<FRpgStoryEntry>& Entries, const rpgwire::Act& Event, con
     if (Event.display == K::Fall) Row.Kind = TEXT("Fall");
     Row.Sentence = MoveTemp(Sentence);
     Row.Words = EventString(Event.words);
+    Row.bRoutine = Event.generic_hearing || (Event.display == K::Stay && !Event.refused &&
+        Event.text.empty() && Event.words.empty() && !Event.check && Event.roll_line.empty());
     Row.bCatchUp = Event.catch_up;
     Row.bSpeech = Event.display == K::Speech;
     if (Row.bSpeech && !Row.bCatchUp && Event.member_address && !Viewer.IsEmpty() && EventString(Event.target) == Viewer && EventString(Event.subject) != Viewer)

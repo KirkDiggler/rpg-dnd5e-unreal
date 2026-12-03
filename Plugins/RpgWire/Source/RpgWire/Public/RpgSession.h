@@ -215,6 +215,7 @@ struct Act
     std::optional<int> damage;
     int kind = 0; // generated oneof case, for diagnostics
     Kind display = Kind::Other;
+    bool generic_hearing = false; // seat heard a voice but no words, speaker, addressee or roll
     bool member_address = false; // speech between two member parties, not a prop or anonymous voice
     bool catch_up = false; // delivery from a retained GetStory page, not a new presentation cue
     std::string speech_verb;

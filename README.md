@@ -87,7 +87,9 @@ Speech appears above **Just happened** in the order the seat receives it. Hover 
 background patrol moves and unrelated table picks do not displace a reply.
 Select a cue to open **What happened** at that entry. Read the exchange in
 order; expand **Breakdown** on the check itself. Earlier rows stay in history
-when their cues expire. Esc closes the reader without leaving the seat.
+when their cues expire. The reader initially hides routine waits and generic
+hearing notices; **Show all events** restores them in place among this seat’s
+player-facing history. Esc closes the reader without leaving the seat.
 
 To choose a different dungeon with a seated character, choose **PLAY** on the character screen. For a verified solo host, **Abandon run…** appears next to **REJOIN**. **Keep run** cancels; confirming **Abandon run** ends the encounter and returns to Create/Join with the same character. It does not start another run.
 
