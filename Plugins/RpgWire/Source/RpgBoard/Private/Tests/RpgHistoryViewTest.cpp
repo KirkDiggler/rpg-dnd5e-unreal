@@ -3,8 +3,10 @@
 #include "RpgDescribe.h"
 #include "RpgSession.h"
 #include "Input/Events.h"
+#include "Layout/ArrangedChildren.h"
 #include "Misc/AutomationTest.h"
 #include "Widgets/Input/SButton.h"
+#include "Widgets/Layout/SScrollBox.h"
 #include "Widgets/Text/STextBlock.h"
 
 namespace
@@ -40,7 +42,7 @@ bool FRecentCueTest::RunTest(const FString&)
 // Find a button by the actual words it renders, not a log of a model row.
 static TSharedPtr<SButton> SpokenButton(SWidget& Widget, const FString& Line, TSharedPtr<SButton> Parent = {})
 {
-    if (Widget.GetVisibility() == EVisibility::Collapsed) return {};
+    if (Widget.GetVisibility() == EVisibility::Collapsed || Widget.GetVisibility() == EVisibility::Hidden) return {};
     if (Widget.GetType() == TEXT("SButton")) Parent = StaticCastSharedRef<SButton>(Widget.AsShared());
     if (Widget.GetType() == TEXT("STextBlock") && StaticCastSharedRef<STextBlock>(Widget.AsShared())->GetText().ToString().Contains(Line)) return Parent;
     if (auto* Children = Widget.GetChildren()) for (int I=0; I<Children->Num(); ++I)
@@ -62,14 +64,15 @@ bool FReadSpeechToast::RunTest(const FString&)
     Act.catch_up=false; Say("State your business"); auto First=SpokenButton(*View,TEXT("State your business"));
     if (!TestTrue(TEXT("actual spoken words on a readable button"),First.IsValid())) return false;
     First->OnMouseEnter({},FPointerEvent()); Say("Keep to the road");
+    TestTrue(TEXT("new speech appears immediately while hovered"),SpokenButton(*View,TEXT("Keep to the road")).IsValid());
     View->Tick({},100.,60.f);
     TestTrue(TEXT("hover preserves the same widget across arrivals and timeout"),SpokenButton(*View,TEXT("State your business"))==First);
     First->OnMouseLeave(FPointerEvent()); View->Tick({},101.,0.1f);
     TestTrue(TEXT("leaving resumes, not instantly overdue"),SpokenButton(*View,TEXT("State your business"))==First);
-    View->Tick({},200.,60.f); auto Next=SpokenButton(*View,TEXT("Keep to the road"));
-    if (!TestTrue(TEXT("next speech gets its turn"),Next.IsValid())) return false;
     Say("Third guard, same name"); // newer than the clicked line
-    Next->SimulateClick(); TestEqual(TEXT("details belong to the clicked line"),View->SelectedEntry(),3);
+    auto Next=SpokenButton(*View,TEXT("Third guard, same name"));
+    if (!TestTrue(TEXT("new speech appears without timer"),Next.IsValid())) return false;
+    Next->SimulateClick(); TestEqual(TEXT("details belong to the clicked line"),View->SelectedEntry(),4);
     View->Sync(MakeShared<TArray<FRpgStoryEntry>>(),{},false);
     return TestFalse(TEXT("no old speech on seat reset"),SpokenButton(*View,TEXT("Keep to the road")).IsValid()) && !HasAnyErrors();
 }
@@ -94,6 +97,109 @@ bool FReplyToastTest::RunTest(const FString&)
     Sync({TEXT("door")}); Button->SimulateClick(); TestEqual(TEXT("opens only door"),Chosen,FString(TEXT("door")));
     Chosen.Reset(); Rows=MakeShared<TArray<FRpgStoryEntry>>(); Sync({}); Append(); Sync({TEXT("door")});
     Button->SimulateClick(); TestTrue(TEXT("stale widget from earlier seat inert"),Chosen.IsEmpty());
+    return !HasAnyErrors();
+}
+// Collect visible text in actual Slate child order, without waiting for a tick.
+static void VisibleText(SWidget& Widget, TArray<FString>& Text)
+{
+    if (Widget.GetVisibility() == EVisibility::Collapsed || Widget.GetVisibility() == EVisibility::Hidden) return;
+    if (Widget.GetType() == TEXT("STextBlock")) Text.Add(StaticCastSharedRef<STextBlock>(Widget.AsShared())->GetText().ToString());
+    if (auto* Children = Widget.GetChildren()) for (int32 I=0; I<Children->Num(); ++I) VisibleText(*Children->GetChildAt(I),Text);
+}
+static TSharedPtr<SScrollBox> ReaderList(SWidget& Widget)
+{
+    if (Widget.GetVisibility() == EVisibility::Collapsed || Widget.GetVisibility() == EVisibility::Hidden) return {};
+    if (Widget.GetType() == TEXT("SScrollBox")) return StaticCastSharedRef<SScrollBox>(Widget.AsShared());
+    if (auto* Children = Widget.GetChildren()) for (int32 I=0; I<Children->Num(); ++I)
+        if (auto Found=ReaderList(*Children->GetChildAt(I))) return Found;
+    return {};
+}
+static TSharedPtr<SButton> ReplyFor(SWidget& Widget, const FString& Line)
+{
+    if (Widget.GetVisibility() == EVisibility::Collapsed || Widget.GetVisibility() == EVisibility::Hidden) return {};
+    auto* Children = Widget.GetChildren();
+    if (!Children) return {};
+    if (Widget.GetType() == TEXT("SVerticalBox") && Children->Num() == 2 &&
+        Children->GetChildAt(0)->GetType() == TEXT("SButton") && Children->GetChildAt(1)->GetType() == TEXT("SButton") &&
+        SpokenButton(*Children->GetChildAt(0),Line))
+        return SpokenButton(*Children->GetChildAt(1),TEXT("Reply"));
+    for (int32 I=0; I<Children->Num(); ++I) if (auto Button=ReplyFor(*Children->GetChildAt(I),Line)) return Button;
+    return {};
+}
+static bool ArrangedPosition(SWidget& Root, const FGeometry& Geometry, const SWidget& Target, FVector2D& Position)
+{
+    if (&Root == &Target) { Position = Geometry.GetAbsolutePosition(); return true; }
+    FArrangedChildren Children(EVisibility::Visible);
+    Root.ArrangeChildren(Geometry, Children);
+    for (int32 I=0; I<Children.Num(); ++I)
+        if (ArrangedPosition(Children[I].Widget.Get(),Children[I].Geometry,Target,Position)) return true;
+    return false;
+}
+static bool PositionOf(SWidget& Root, const SWidget& Target, FVector2D& Position)
+{
+    Root.SlatePrepass(1.f);
+    return ArrangedPosition(Root,FGeometry::MakeRoot(FVector2D(800,1200),FSlateLayoutTransform()),Target,Position);
+}
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FTrailingSpeechTest,"RpgBoard.Say.TrailingBurstAndHover",EAutomationTestFlags::EditorContext|EAutomationTestFlags::EngineFilter)
+bool FTrailingSpeechTest::RunTest(const FString&)
+{
+    auto View=SNew(SRpgHistoryView); auto Rows=MakeShared<TArray<FRpgStoryEntry>>();
+    View->Sync(Rows,{},false);
+    rpgwire::Act A; A.display=rpgwire::Act::Kind::Speech; A.subject="me"; A.subject_name="You"; A.words="My question";
+    AppendEvent(*Rows,A,TEXT("me"));
+    A.subject="door"; A.subject_name="Guard"; A.member_address=true; A.target="me"; A.words="The answer";
+    AppendEvent(*Rows,A,TEXT("me")); View->Sync(Rows,{},false,{TEXT("door")});
+    TArray<FString> Text; VisibleText(*View,Text);
+    int32 Own=Text.IndexOfByPredicate([](const FString& S){ return S.Contains(TEXT("My question")); });
+    int32 Answer=Text.IndexOfByPredicate([](const FString& S){ return S.Contains(TEXT("The answer")); });
+    TestTrue(TEXT("own speech and answer rendered in delivery order without ticking"),Own != INDEX_NONE && Answer > Own);
+    TestFalse(TEXT("own words do not have a Reply"),ReplyFor(*View,TEXT("My question")).IsValid());
+    auto DoorReply=ReplyFor(*View,TEXT("The answer"));
+    if (!TestTrue(TEXT("answer has its own current Reply"),DoorReply.IsValid())) return false;
+    FString Chosen; View->OnReply=[&](const FString& Member){ Chosen=Member; };
+    DoorReply->OnMouseEnter({},FPointerEvent());
+    FVector2D Before, After;
+    TestTrue(TEXT("hovered Reply is arranged"),PositionOf(*View,*DoorReply,Before));
+    A.subject="bench"; A.words="Another answer"; AppendEvent(*Rows,A,TEXT("me"));
+    View->Sync(Rows,{},false,{TEXT("door"),TEXT("bench")});
+    auto BenchReply=ReplyFor(*View,TEXT("Another answer"));
+    TestTrue(TEXT("hovered Reply widget survives new answer"),ReplyFor(*View,TEXT("The answer"))==DoorReply);
+    TestTrue(TEXT("hovered Reply remains arranged"),PositionOf(*View,*DoorReply,After));
+    TestEqual(TEXT("append does not move hovered Reply"),After,Before);
+    DoorReply->SimulateClick(); TestEqual(TEXT("hovered Reply keeps its member"),Chosen,FString(TEXT("door")));
+    if (!TestTrue(TEXT("other answer has its own Reply"),BenchReply.IsValid())) return false;
+    BenchReply->SimulateClick(); TestEqual(TEXT("other Reply selects its member"),Chosen,FString(TEXT("bench")));
+    A.words="Another arrival"; AppendEvent(*Rows,A,TEXT("me")); View->Sync(Rows,{},false,{TEXT("door"),TEXT("bench")});
+    View->Tick({},1.,9.f);
+    TestTrue(TEXT("hovered Reply survives eviction and expiry"),PositionOf(*View,*DoorReply,After));
+    TestEqual(TEXT("eviction and expiry do not move hovered Reply"),After,Before);
+    DoorReply->OnMouseLeave(FPointerEvent());
+    auto AnswerButton=SpokenButton(*View,TEXT("The answer"));
+    if (!TestTrue(TEXT("answer button"),AnswerButton.IsValid())) return false;
+    AnswerButton->OnMouseEnter({},FPointerEvent());
+    for (int I=0; I<12; ++I) { A.words="Burst " + std::to_string(I); AppendEvent(*Rows,A,TEXT("me")); }
+    View->Sync(Rows,{},false,{TEXT("door")});
+    TestTrue(TEXT("hovered widget retained"),SpokenButton(*View,TEXT("The answer"))==AnswerButton);
+    TestTrue(TEXT("newest burst line shown"),SpokenButton(*View,TEXT("Burst 11")).IsValid());
+    TestFalse(TEXT("middle burst evicted"),SpokenButton(*View,TEXT("Burst 5")).IsValid());
+    View->Tick({},10.,9.f);
+    TestFalse(TEXT("rows age out independently"),SpokenButton(*View,TEXT("Burst 11")).IsValid());
+    TestTrue(TEXT("hovered row's reading time was protected"),SpokenButton(*View,TEXT("The answer")).IsValid());
+    AnswerButton->OnMouseLeave(FPointerEvent()); View->Tick({},20.,9.f);
+    TestFalse(TEXT("silence remains silent after expiry"),SpokenButton(*View,TEXT("The answer")).IsValid());
+    AnswerButton->SimulateClick(); TestFalse(TEXT("evicted stale click cannot open history"),View->IsReaderOpen());
+    auto History=SpokenButton(*View,TEXT("Just happened"));
+    if (!TestTrue(TEXT("Just happened button"),History.IsValid())) return false;
+    History->SimulateClick();
+    if (!TestTrue(TEXT("Just happened opens the reader"),View->IsReaderOpen())) return false;
+    auto List=ReaderList(*View);
+    if (!TestTrue(TEXT("visible history reader list"),List.IsValid())) return false;
+    Text.Reset(); VisibleText(*List,Text);
+    const int32 Burst4=Text.IndexOfByKey((*Rows)[8].Sentence);
+    const int32 Burst5=Text.IndexOfByKey((*Rows)[9].Sentence);
+    const int32 Burst6=Text.IndexOfByKey((*Rows)[10].Sentence);
+    TestTrue(TEXT("reader contains the exact evicted Burst 5 utterance"),Burst5 != INDEX_NONE);
+    TestTrue(TEXT("reader preserves burst delivery order"),Burst4 != INDEX_NONE && Burst5 > Burst4 && Burst6 > Burst5);
     return !HasAnyErrors();
 }
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FLocalEscapeTest,"RpgClient.RpgBoard.Panel.ReaderEscapeIsLocal",EAutomationTestFlags::EditorContext|EAutomationTestFlags::EngineFilter)
