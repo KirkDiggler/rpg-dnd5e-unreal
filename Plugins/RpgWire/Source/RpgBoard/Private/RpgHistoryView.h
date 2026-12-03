@@ -26,13 +26,20 @@ public:
 private:
     TSharedPtr<SVerticalBox> Body;
     TSet<FString> ReplyMembers;
-    TSharedPtr<SButton> ReplyButton;
-    void RefreshReply();
+    struct FSpeechRow
+    {
+        int32 Index = INDEX_NONE;
+        float ReadTimeLeft = 8.f;
+        bool bHovered = false;
+        TSharedPtr<SWidget> Widget;
+        TSharedPtr<SButton> Reply;
+    };
+    TArray<TSharedPtr<FSpeechRow>> SpeechRows;
+    TSharedPtr<SVerticalBox> SpeechList;
     TSharedPtr<SBox> SpeechBox; // separate from the rebuilt recent shortcuts
-    int32 SpeechIndex = INDEX_NONE, NextSpeech = 0;
-    float ReadTimeLeft = 0.f;
-    bool bReadingSpeech = false;
-    void AdvanceSpeech();
+    void RefreshReply();
+    void AppendSpeech(int32 Index);
+    void PruneSpeech();
     void ClearSpeech();
     TSharedPtr<SScrollBox> List;
     TSharedPtr<SButton> Toggle, Close;
