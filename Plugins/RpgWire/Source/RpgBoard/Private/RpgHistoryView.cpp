@@ -52,7 +52,7 @@ void SRpgHistoryView::Sync(TSharedPtr<const TArray<FRpgStoryEntry>> NewSource, c
     if (Reset) { Selected = INDEX_NONE; bOpen = bDebug = bShowAll = false; }
     if (Reset || bOpen) ClearSpeech();
     else for (int32 I = Previous; I < Count; ++I)
-        if ((*Source)[I].bSpeech && !(*Source)[I].bCatchUp) AppendSpeech(I);
+        if ((*Source)[I].bSpeech && !(*Source)[I].bCatchUp && !(*Source)[I].bRoutine) AppendSpeech(I);
     RefreshReply();
     if (Reset) Recent.Reset();
     bool CuesChanged = false;

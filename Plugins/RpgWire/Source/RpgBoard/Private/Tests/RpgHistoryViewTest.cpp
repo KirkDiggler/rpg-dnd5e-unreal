@@ -90,8 +90,18 @@ bool FReplyToastTest::RunTest(const FString&)
     auto Append=[&]{ AppendEvent(*Rows,A,TEXT("me")); };
     Sync({}); Append(); Sync({TEXT("door")});
     TestFalse(TEXT("overheard has no reply even with an offer"),SpokenButton(*View,TEXT("Reply")).IsValid());
-    View->Tick({},10.,10.f); A.target="me"; A.catch_up=true; Append(); Sync({TEXT("door")});
-    TestFalse(TEXT("catch-up has no reply"),SpokenButton(*View,TEXT("Reply")).IsValid());
+    A.target="me"; A.words="Earlier live hail"; Append(); Sync({TEXT("door")});
+    auto StaleSpeech=SpokenButton(*View,TEXT("Earlier live hail"));
+    auto StaleReply=SpokenButton(*View,TEXT("Reply"));
+    if (!TestTrue(TEXT("earlier live buttons exist"),StaleSpeech.IsValid() && StaleReply.IsValid())) return false;
+    View->Tick({},10.,10.f); A.catch_up=true; A.words="Old addressed hail"; Append(); Sync({TEXT("door")});
+    TestFalse(TEXT("reader remains closed during catch-up"),View->IsReaderOpen());
+    TestFalse(TEXT("catch-up has no live toast"),SpokenButton(*View,TEXT("Old addressed hail")).IsValid());
+    TestFalse(TEXT("catch-up has no reply despite matching offer"),SpokenButton(*View,TEXT("Reply")).IsValid());
+    StaleSpeech->SimulateClick(); StaleReply->SimulateClick();
+    TestFalse(TEXT("expired live callback cannot open reader during catch-up"),View->IsReaderOpen());
+    TestTrue(TEXT("expired reply callback cannot act during catch-up"),Chosen.IsEmpty());
+    A.words="Halt";
     A.catch_up=false; Append(); Sync({TEXT("bench")});
     TestFalse(TEXT("other Guard has no claim on this hail"),SpokenButton(*View,TEXT("Reply")).IsValid());
     Sync({TEXT("door")}); auto Button=SpokenButton(*View,TEXT("Reply"));
@@ -241,8 +251,12 @@ bool FHistoryFilterTest::RunTest(const FString&)
     AppendEvent(*Rows,Speech,TEXT("me"));
     rpgwire::Act Move; Move.display=rpgwire::Act::Kind::Relocate; Move.words="The stairs turn"; Move.subject="me";
     AppendEvent(*Rows,Move,TEXT("me"));
+    Hear.subject_name="Late routine voice"; AppendEvent(*Rows,Hear,TEXT("me"));
     View->Sync(Rows,{},false,{TEXT("guard")});
     TestEqual(TEXT("hidden rows are not preview cues"),View->PreviewCount(),3);
+    TestFalse(TEXT("late routine cue is absent"),SpokenButton(*View,TEXT("Late routine voice")).IsValid());
+    TestTrue(TEXT("anonymous speech remains a shortcut"),SpokenButton(*View,TEXT("Someone   ·   Speech")).IsValid());
+    TestTrue(TEXT("addressed speech remains a shortcut"),SpokenButton(*View,TEXT("guard   ·   Speech")).IsValid());
     auto Cue=SpokenButton(*View,TEXT("Relocation"));
     if (!TestTrue(TEXT("relocation preview"),Cue.IsValid())) return false;
     Cue->SimulateClick(); TestEqual(TEXT("preview opens exact original index"),View->SelectedEntry(),4);
@@ -264,7 +278,6 @@ bool FHistoryFilterTest::RunTest(const FString&)
     TestEqual(TEXT("selection stays original"),View->SelectedEntry(),4);
     Check=FindCheckbox(*View); Check->ToggleCheckedState(); List=ReaderList(*View); Text.Reset(); VisibleText(*List,Text);
     TestFalse(TEXT("round trip hides wait again"),Text.Contains((*Rows)[0].Sentence));
-    TestFalse(TEXT("catchup never offers Reply"),SpokenButton(*View,TEXT("Reply")).IsValid());
     auto NewRows=MakeShared<TArray<FRpgStoryEntry>>(); AppendEvent(*NewRows,Wait,TEXT("me")); View->Sync(NewRows,{},false);
     TestFalse(TEXT("new seat closes reader"),View->IsReaderOpen());
     View->Open(INDEX_NONE); List=ReaderList(*View); Text.Reset(); VisibleText(*List,Text);
@@ -275,6 +288,36 @@ bool FHistoryFilterTest::RunTest(const FString&)
     View->Sync(MakeShared<TArray<FRpgStoryEntry>>(),{},false); View->Open(INDEX_NONE);
     List=ReaderList(*View); Text.Reset(); VisibleText(*List,Text);
     TestTrue(TEXT("empty history has its own message"),Text.Contains(TEXT("No story yet.")));
+    return !HasAnyErrors();
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FRoutineHearingToastTest,"RpgBoard.History.LiveHearingAndDisclosedWords",EAutomationTestFlags::EditorContext|EAutomationTestFlags::EngineFilter)
+bool FRoutineHearingToastTest::RunTest(const FString&)
+{
+    auto View=SNew(SRpgHistoryView); auto Rows=MakeShared<TArray<FRpgStoryEntry>>();
+    View->Sync(Rows,{},false,{TEXT("guard")});
+    rpgwire::Act Hear; Hear.display=rpgwire::Act::Kind::Speech; Hear.text="You hear a voice"; MarkGenericHearing(Hear);
+    AppendEvent(*Rows,Hear,TEXT("me")); View->Sync(Rows,{},false,{TEXT("guard")});
+    TestTrue(TEXT("generic hearing is retained and routine"),Rows->Num()==1 && (*Rows)[0].bRoutine);
+    TestFalse(TEXT("generic hearing is not a live speech button"),SpokenButton(*View,(*Rows)[0].Sentence).IsValid());
+    rpgwire::Act Speech; Speech.display=rpgwire::Act::Kind::Speech; Speech.words="Disclosed anonymous words";
+    AppendEvent(*Rows,Speech,TEXT("me")); View->Sync(Rows,{},false,{TEXT("guard")});
+    auto Anonymous=SpokenButton(*View,TEXT("Disclosed anonymous words"));
+    if (!TestTrue(TEXT("anonymous words have a live button"),Anonymous.IsValid())) return false;
+    Anonymous->SimulateClick(); TestEqual(TEXT("anonymous words open exact row"),View->SelectedEntry(),1);
+    View->CloseReader();
+    Speech.subject="guard"; Speech.target="me"; Speech.member_address=true; Speech.words="Disclosed addressed words";
+    AppendEvent(*Rows,Speech,TEXT("me")); View->Sync(Rows,{},false,{TEXT("guard")});
+    auto Addressed=SpokenButton(*View,TEXT("Disclosed addressed words"));
+    if (!TestTrue(TEXT("addressed words have a live button"),Addressed.IsValid())) return false;
+    TestTrue(TEXT("addressed words offer reply"),ReplyFor(*View,TEXT("Disclosed addressed words")).IsValid());
+    Addressed->SimulateClick(); TestEqual(TEXT("addressed words open exact row"),View->SelectedEntry(),2);
+    auto List=ReaderList(*View); if (!TestTrue(TEXT("reader list"),List.IsValid())) return false;
+    TArray<FString> Text; VisibleText(*List,Text);
+    TestFalse(TEXT("default reader hides generic hearing"),Text.Contains((*Rows)[0].Sentence));
+    auto Check=FindCheckbox(*View); if (!TestTrue(TEXT("show all checkbox"),Check.IsValid())) return false;
+    Check->ToggleCheckedState(); Text.Reset(); VisibleText(*List,Text);
+    TestTrue(TEXT("show all retains generic hearing"),Text.Contains((*Rows)[0].Sentence));
     return !HasAnyErrors();
 }
 
