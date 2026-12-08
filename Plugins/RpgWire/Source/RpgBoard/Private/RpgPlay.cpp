@@ -1881,7 +1881,14 @@ bool FRpgMarchPresentationTest::RunTest(const FString&)
 
     auto OldWords = Show(rpgwire::Act::Kind::ScreenWords,"mover","Already happened."); OldWords.catch_up=true;
     auto OldMove = Move; OldMove.catch_up=true;
-    Play->AcceptStory(OldWords); Play->AcceptStory(OldMove); Board->Tick(3.f);
+    const auto BeforeCatchUp = Play->BuildPanel().Verbs;
+    auto OldHail = Show(rpgwire::Act::Kind::Speech,"mover","Old hail");
+    OldHail.target="observer"; OldHail.member_address=true; OldHail.catch_up=true;
+    auto OldWait = Show(rpgwire::Act::Kind::Stay,"observer"); OldWait.catch_up=true;
+    Play->AcceptStory(OldWords); Play->AcceptStory(OldMove); Play->AcceptStory(OldHail); Play->AcceptStory(OldWait); Board->Tick(3.f);
+    TestTrue(TEXT("retained history neither adds verbs nor makes old hails replyable"),
+        Play->BuildPanel().Verbs == BeforeCatchUp && Play->History->Last().bRoutine &&
+        (*Play->History)[Play->History->Num()-2].ReplyMember.IsEmpty());
     TestTrue(TEXT("retained acts stay available as history without reopening the screen or backdating the mover"),
         Play->BuildPanel().Presentation.Fade == 0.f && Board->CellOf(TEXT("mover")) && *Board->CellOf(TEXT("mover")) == FIntPoint(-9,10) &&
         Play->History->ContainsByPredicate([](const FRpgStoryEntry& Row) { return Row.Sentence == TEXT("Already happened.") && Row.bCatchUp; }));

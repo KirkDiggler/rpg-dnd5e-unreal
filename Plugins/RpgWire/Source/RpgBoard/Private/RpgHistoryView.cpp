@@ -3,6 +3,7 @@
 #include "Framework/Application/SlateApplication.h"
 #include "Styling/CoreStyle.h"
 #include "Widgets/Input/SButton.h"
+#include "Widgets/Input/SCheckBox.h"
 #include "Widgets/Layout/SBorder.h"
 #include "Widgets/Layout/SBox.h"
 #include "Widgets/Layout/SExpandableArea.h"
@@ -41,26 +42,28 @@ void SRpgHistoryView::Sync(TSharedPtr<const TArray<FRpgStoryEntry>> NewSource, c
 {
     ReplyMembers = Offers;
     const bool Reset = NewSource != Source || (NewSource && NewSource->Num() < Count);
+    const bool RestoreFocus = Reset && HasFocusedDescendants();
     const int32 Previous = Count;
     const bool ConfigChanged = bDebugAllowed != DebugAllowed;
     const bool RecordsChanged = bDebug && DebugLines != Record;
     Source = MoveTemp(NewSource); Count = Source ? Source->Num() : 0;
     bDebugAllowed = DebugAllowed;
     if (DebugAllowed) DebugLines = Record; else { DebugLines.Reset(); bDebug = false; }
-    if (Reset) { Selected = INDEX_NONE; bOpen = bDebug = false; }
+    if (Reset) { Selected = INDEX_NONE; bOpen = bDebug = bShowAll = false; }
     if (Reset || bOpen) ClearSpeech();
     else for (int32 I = Previous; I < Count; ++I)
-        if ((*Source)[I].bSpeech && !(*Source)[I].bCatchUp) AppendSpeech(I);
+        if ((*Source)[I].bSpeech && !(*Source)[I].bCatchUp && !(*Source)[I].bRoutine) AppendSpeech(I);
     RefreshReply();
     if (Reset) Recent.Reset();
     bool CuesChanged = false;
-    for (int32 I = Reset ? 0 : Previous; I < Count; ++I) if ((*Source)[I].bCue)
+    for (int32 I = Reset ? 0 : Previous; I < Count; ++I) if ((*Source)[I].bCue && !(*Source)[I].bRoutine)
     {
         Recent.Insert(I, 0); if (Recent.Num() > 3) Recent.Pop();
         CuesChanged = true;
     }
     if (Reset || ConfigChanged || RecordsChanged || (!bOpen && CuesChanged)) Rebuild();
     else if (bOpen && !bDebug) for (int32 I = Previous; I < Count; ++I) AddEntry(I);
+    if (RestoreFocus && Toggle) FSlateApplication::Get().SetKeyboardFocus(Toggle);
 }
 void SRpgHistoryView::RefreshReply()
 {
@@ -137,7 +140,8 @@ void SRpgHistoryView::Tick(const FGeometry& Geometry, double Now, float Delta)
 void SRpgHistoryView::Open(int32 Entry)
 {
     ClearSpeech();
-    bOpen = true; bDebug = false; Selected = Source && Source->IsValidIndex(Entry) ? Entry : INDEX_NONE;
+    bOpen = true; bDebug = bShowAll = false;
+    Selected = Source && Source->IsValidIndex(Entry) && !(*Source)[Entry].bRoutine ? Entry : INDEX_NONE;
     Rebuild();
     if (Close) FSlateApplication::Get().SetKeyboardFocus(Close);
 }
@@ -155,11 +159,15 @@ FReply SRpgHistoryView::OnPreviewKeyDown(const FGeometry&, const FKeyEvent& Key)
 }
 void SRpgHistoryView::Rebuild()
 {
-    Body->ClearChildren(); List.Reset(); Toggle.Reset(); Close.Reset();
+    Body->ClearChildren(); List.Reset(); Toggle.Reset(); Close.Reset(); VisibleCount = 0;
     if (!bOpen)
     {
         Body->AddSlot().AutoHeight()[SAssignNew(Toggle, SButton).HAlign(HAlign_Left)
-            .OnClicked_Lambda([this]{ Open(Recent.IsEmpty() ? Count-1 : Recent[0]); return FReply::Handled(); })[Words(TEXT("Just happened  ›"), 17, true)]];
+            .OnClicked_Lambda([this]{
+                int32 Entry = Recent.IsEmpty() ? INDEX_NONE : Recent[0];
+                if (Entry == INDEX_NONE && Source)
+                    for (int32 I = Count - 1; I >= 0; --I) if (!(*Source)[I].bRoutine) { Entry = I; break; }
+                Open(Entry); return FReply::Handled(); })[Words(TEXT("Just happened  ›"), 17, true)]];
         for (int32 I : Recent)
             Body->AddSlot().AutoHeight().Padding(0,2)[SNew(SButton).ContentPadding(0)
                 .OnClicked_Lambda([this,I]{ Open(I); return FReply::Handled(); })[Cue((*Source)[I])]];
@@ -171,14 +179,26 @@ void SRpgHistoryView::Rebuild()
     if (bDebugAllowed) Header->AddSlot().AutoWidth()[SNew(SButton).Text(FText::FromString(bDebug ? TEXT("History") : TEXT("Debug")))
         .OnClicked_Lambda([this]{ bDebug = !bDebug; Rebuild(); return FReply::Handled(); })];
     Header->AddSlot().AutoWidth()[SAssignNew(Close,SButton).Text(FText::FromString(TEXT("Close"))).OnClicked_Lambda([this]{ CloseReader(); return FReply::Handled(); })];
+    if (!bDebug) Body->AddSlot().AutoHeight().Padding(0,0,0,6)
+        [SNew(SCheckBox).IsChecked_Lambda([this]{ return bShowAll ? ECheckBoxState::Checked : ECheckBoxState::Unchecked; })
+            .OnCheckStateChanged_Lambda([this](ECheckBoxState State){ bShowAll = State == ECheckBoxState::Checked; RenderEntries(); })
+            [Words(TEXT("Show all events"), 14)]];
     Body->AddSlot().AutoHeight()[SNew(SBox).WidthOverride(RpgLook::kReaderWidth).MaxDesiredHeight(RpgLook::kReaderHeight)[SAssignNew(List,SScrollBox)]];
     if (bDebug) { for (const auto& Line : DebugLines) List->AddSlot()[Words(Line,12)]; }
-    else for (int32 I = 0; I < Count; ++I) AddEntry(I);
-    if (!Count && !bDebug) List->AddSlot()[Words(TEXT("No story yet."), 13)];
+    else RenderEntries();
+}
+void SRpgHistoryView::RenderEntries()
+{
+    List->ClearChildren(); VisibleCount = 0;
+    for (int32 I = 0; I < Count; ++I) AddEntry(I);
+    if (!VisibleCount) List->AddSlot()[Words(Count ? TEXT("No events to show.") : TEXT("No story yet."), 13)];
 }
 void SRpgHistoryView::AddEntry(int32 Index)
 {
     const auto& Entry = (*Source)[Index];
+    if (Entry.bRoutine && !bShowAll) return;
+    if (!VisibleCount) List->ClearChildren();
+    ++VisibleCount;
     auto Card = SNew(SVerticalBox);
     const bool Nested = Index > 0 && !Entry.Group.IsEmpty() && (*Source)[Index-1].Group == Entry.Group;
     List->AddSlot().Padding(Nested ? 18.f : 2.f,5.f,4.f,5.f)[Card];
