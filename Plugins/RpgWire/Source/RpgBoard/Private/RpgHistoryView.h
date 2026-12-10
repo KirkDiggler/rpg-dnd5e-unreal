@@ -19,7 +19,7 @@ public:
     void Tick(const FGeometry&, double Now, float Delta) override;
     bool CloseReader();
     int32 SelectedEntry() const { return Selected; }
-    int32 PreviewCount() const { return Recent.Num(); }
+    int32 PreviewCount() const { return DisplayedCues.Num(); }
     void LogPreview() const;
     bool IsReaderOpen() const { return bOpen; }
     FReply OnPreviewKeyDown(const FGeometry&, const FKeyEvent&) override;
@@ -44,6 +44,7 @@ private:
     TSharedPtr<SScrollBox> List;
     TSharedPtr<SButton> Toggle, Close;
     TArray<int32> Recent; // newest first, append indices in this seat's story
+    TArray<int32> DisplayedCues; // compact widgets built from Recent, not pending arrivals
     TSharedPtr<const TArray<FRpgStoryEntry>> Source;
     TArray<FString> DebugLines;
     int32 Count = 0, Selected = INDEX_NONE;

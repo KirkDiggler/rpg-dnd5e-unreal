@@ -25,15 +25,15 @@ void SRpgHistoryView::Construct(const FArguments&)
         .BorderBackgroundColor(RpgLook::kHistoryPanel).Padding(10)
         // A compact, fixed speech width prevents expiry from narrowing the cue hit area.
         [SNew(SVerticalBox)
-            + SVerticalBox::Slot().AutoHeight()[SNew(SBox).MinDesiredWidth(RpgLook::kCueWidth + 24.f)
+            + SVerticalBox::Slot().AutoHeight()[SNew(SBox).MinDesiredWidth(RpgLook::kCompactWidth)
                 [SAssignNew(Body, SVerticalBox)]]
-            + SVerticalBox::Slot().AutoHeight()[SAssignNew(SpeechBox,SBox).WidthOverride(RpgLook::kCueWidth + 24.f).Visibility(EVisibility::Collapsed)
+            + SVerticalBox::Slot().AutoHeight()[SAssignNew(SpeechBox,SBox).WidthOverride(RpgLook::kCompactWidth).Visibility(EVisibility::Collapsed)
                 [SAssignNew(SpeechList,SVerticalBox)]]]];
     Rebuild();
 }
 void SRpgHistoryView::LogPreview() const
 {
-    if (!bOpen) for (int32 Index : Recent) UE_LOG(LogRpgPlay, Display, TEXT("EVENTS show %s"), *(*Source)[Index].Sentence);
+    for (int32 Index : DisplayedCues) UE_LOG(LogRpgPlay, Display, TEXT("EVENTS show %s"), *(*Source)[Index].Sentence);
 }
 TSharedRef<SWidget> SRpgHistoryView::Cue(const FRpgStoryEntry& Entry)
 {
@@ -174,8 +174,10 @@ void SRpgHistoryView::Rebuild()
 {
     ++CueGeneration; bCueHovered = bRebuildPending = false;
     Body->ClearChildren(); List.Reset(); Toggle.Reset(); Close.Reset(); VisibleCount = 0;
+    DisplayedCues.Reset();
     if (!bOpen)
     {
+        DisplayedCues = Recent;
         const uint64 Generation = CueGeneration;
         const TWeakPtr<const TArray<FRpgStoryEntry>> AtBuild = Source;
         Body->AddSlot().AutoHeight()[SAssignNew(Toggle, SButton).HAlign(HAlign_Left)

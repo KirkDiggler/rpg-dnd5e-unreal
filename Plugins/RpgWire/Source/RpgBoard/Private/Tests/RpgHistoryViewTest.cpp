@@ -6,6 +6,9 @@
 #include "Framework/Application/SlateApplication.h"
 #include "Layout/ArrangedChildren.h"
 #include "Misc/AutomationTest.h"
+#include "Misc/OutputDevice.h"
+#include "Misc/OutputDeviceRedirector.h"
+#include "Misc/ScopeLock.h"
 #include "Widgets/Input/SButton.h"
 #include "Widgets/Input/SCheckBox.h"
 #include "Widgets/Layout/SScrollBox.h"
@@ -228,6 +231,70 @@ bool FStableCueHitTest::RunTest(const FString&)
         if (StaleTitle) StaleTitle->SimulateClick();
         TestFalse(TEXT("title from another seat cannot open reader"),View->IsReaderOpen());
     }
+    return !HasAnyErrors();
+}
+// Capture the actual QA log, not just the backing indices.
+class FPreviewLogCapture : public FOutputDevice
+{
+public:
+    TArray<FString> Lines;
+    FCriticalSection Mutex;
+    bool CanBeUsedOnAnyThread() const override { return true; }
+    bool CanBeUsedOnMultipleThreads() const override { return true; }
+    void Serialize(const TCHAR* Message, ELogVerbosity::Type, const FName& Category) override
+    {
+        if (Category == TEXT("LogRpgPlay") && FString(Message).StartsWith(TEXT("EVENTS show ")))
+        {
+            FScopeLock Lock(&Mutex);
+            Lines.Add(Message);
+        }
+    }
+};
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDisplayedCueReportTest,"RpgBoard.History.DisplayedCueReport",EAutomationTestFlags::EditorContext|EAutomationTestFlags::EngineFilter)
+bool FDisplayedCueReportTest::RunTest(const FString&)
+{
+    auto View=SNew(SRpgHistoryView); auto Rows=MakeShared<TArray<FRpgStoryEntry>>();
+    View->Sync(Rows,{},false);
+    rpgwire::Act A; A.display=rpgwire::Act::Kind::Speech;
+    auto Say=[&](const char* Name, const char* Words) {
+        A.subject=Name; A.subject_name=Name; A.words=Words; AppendEvent(*Rows,A,TEXT("me")); View->Sync(Rows,{},false);
+    };
+    auto Logged=[&] {
+        FPreviewLogCapture Capture; GLog->AddOutputDevice(&Capture); View->LogPreview(); GLog->RemoveOutputDevice(&Capture);
+        return Capture.Lines;
+    };
+    Say("First","First words");
+    auto Old=SpokenButton(*View,TEXT("First   ·   Speech"));
+    if (!TestTrue(TEXT("first cue is displayed"),Old.IsValid())) return false;
+    Old->OnMouseEnter({},FPointerEvent());
+    Say("Second","Second words");
+    TestEqual(TEXT("pending arrival count matches one displayed cue"),View->PreviewCount(),1);
+    auto Lines=Logged();
+    TestEqual(TEXT("pending arrival logs one displayed cue"),Lines.Num(),1);
+    TestTrue(TEXT("pending log describes old cue"),Lines.Num()==1 && Lines[0].Contains(TEXT("First words")));
+    Old->OnMouseLeave(FPointerEvent()); View->Tick({},1.,0.f);
+    TestEqual(TEXT("release reports both displayed cues"),View->PreviewCount(),2);
+    Lines=Logged();
+    TestTrue(TEXT("release logs newest first"),Lines.Num()==2 && Lines[0].Contains(TEXT("Second words")) && Lines[1].Contains(TEXT("First words")));
+    auto Second=SpokenButton(*View,TEXT("Second   ·   Speech"));
+    if (!TestTrue(TEXT("second cue displayed"),Second.IsValid())) return false;
+    Second->OnMouseEnter({},FPointerEvent());
+    Say("Third","Third words"); Say("Fourth","Fourth words"); Say("Fifth","Fifth words");
+    Lines=Logged();
+    TestTrue(TEXT("full pending replacement still logs the old widgets"),View->PreviewCount()==2 && Lines.Num()==2 && Lines[0].Contains(TEXT("Second words")) && Lines[1].Contains(TEXT("First words")));
+    Rows=MakeShared<TArray<FRpgStoryEntry>>(); View->Sync(Rows,{},false);
+    TestEqual(TEXT("seat reset removes pending and displayed cues"),View->PreviewCount(),0);
+    TestEqual(TEXT("seat reset logs no old cues"),Logged().Num(),0);
+    Say("New","New seat words");
+    TestEqual(TEXT("new seat compact cue reported"),View->PreviewCount(),1);
+    View->Open(0);
+    TestEqual(TEXT("open reader has no compact cues"),View->PreviewCount(),0);
+    TestEqual(TEXT("open reader logs no compact cues"),Logged().Num(),0);
+    View->CloseReader();
+    Lines=Logged();
+    TestEqual(TEXT("closing reader reports one compact cue"),View->PreviewCount(),1);
+    TestEqual(TEXT("closing reader logs one compact cue"),Lines.Num(),1);
+    TestTrue(TEXT("closing reader logs the new seat cue"),Lines.Num()==1 && Lines[0].Contains(TEXT("New seat words")));
     return !HasAnyErrors();
 }
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FTrailingSpeechTest,"RpgBoard.Say.TrailingBurstAndHover",EAutomationTestFlags::EditorContext|EAutomationTestFlags::EngineFilter)

@@ -194,7 +194,6 @@ void ARpgHud::RebuildWidgets(const FRpgPanelModel& Model)
     HistoryView->OnReply = [Weak=Play](const FString& Member){ if (auto* P=Weak.Get()) P->OpenReply(Member); };
     HistoryView->Sync(Model.History, Model.Record, bRecordVisible, Model.ReplyMembers);
     ShowRestart(Model);
-    VisibleEvents = HistoryView->PreviewCount();
     bNeedsRects = true;
     TArray<FString> Members;
     Model.Standing.GetKeys(Members);
@@ -311,7 +310,7 @@ void ARpgHud::LogPanelRects() const
         }
     }
     if (Bar) LogArea(*Bar, false, 0);
-    if (HistoryView) { LogArea(*HistoryView, true, VisibleEvents); HistoryView->LogPreview(); }
+    if (HistoryView) { LogArea(*HistoryView, true, HistoryView->PreviewCount()); HistoryView->LogPreview(); }
     for (const auto& Entry : Buttons)
     {
         const auto& Geometry = Entry.Value->GetCachedGeometry();

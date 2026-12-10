@@ -1,18 +1,17 @@
 # Stable history shortcuts
 
+## Shipped
+- Stable compact shortcuts keep the selected entry under a stationary pointer through speech expiry and protected arrivals; normal newest-first order returns after leaving, and seat reset invalidates old callbacks. Speech timing, reader and engine actions remain unchanged. [PR #59](https://github.com/KirkDiggler/rpg-dnd5e-unreal/pull/59)
+
+## Decided
+- Fix the hit target rather than extending the reading timer; protect speech and Reply targets too, and check both expiry and incoming speech. [Issue #57 ruling](https://github.com/KirkDiggler/rpg-dnd5e-unreal/issues/57#issuecomment-7573999762)
+
 ## Found
+- On main `1624d46`, a real stationary click after expiry hit blank space; moving to the relocated shortcut opened the authored line. This baseline was one expiry miss, not a wrong-entry click or arrival observation. [Issue #57 baseline](https://github.com/KirkDiggler/rpg-dnd5e-unreal/issues/57#issuecomment-7533620444)
+- On `e6ff0e8`, real-pointer QA in one seat passed expiry and a bounded offered-line arrival: the same-coordinate click selected the original hail after arrival, but was not timed to establish that speech remained visible at the click. The operator separately reported the build “worked pretty good,” an overall impression rather than confirmation of every case. [QA and limitations](https://github.com/KirkDiggler/rpg-dnd5e-unreal/issues/57#issuecomment-7574446785); [operator impression](https://github.com/KirkDiggler/rpg-dnd5e-unreal/issues/57#issuecomment-7574597052)
+- Automated arranged-geometry tests exercise synthetic activations, expiry, arrival, pointer departure and stale seat callbacks; the offline suite and per-file compilation passed on Linux / UE 5.9 Preview 2. These assertions are not OS-level pointer or live-server evidence. [PR #59](https://github.com/KirkDiggler/rpg-dnd5e-unreal/pull/59)
 
-- On main `1624d46`, a disposable-seat expiry left a stationary click on blank space, not the intended cue. The positive relocated click opened the authored line; it did not establish a wrong-entry expiry click. [Observation](https://github.com/KirkDiggler/rpg-dnd5e-unreal/issues/57#issuecomment-7533620444)
-- Before the fix, the new Slate arranged-geometry regression reproduced the expiry miss and, in its synthetic arrival case, a click opening the newer entry instead of the original. This arrival is a test result, not a live-seat observation.
-
-## Changed
-
-- Place compact history above speech at a stable width. Defer cue rebuilds while a cue or a speech/Reply row is hovered, without delaying newly released speech. Restore newest-first cues after the pointer leaves. Seat resets invalidate old compact callbacks.
-- The regression hits the current arranged tree at the original coordinate, including near the right edge, and activates the button found there. It covers expiry, growing incoming shortcuts, release after leaving, and stale seat callbacks. Existing tests cover speech and Reply hover, history filtering, and keyboard focus.
-
-## Checked
-
-- Linux, Unreal 5.9 Preview 2, base `1624d46`: wrapped editor build with `-NoHotReloadFromIDE` succeeded; wrapped offline nullRHI suite reported 107 passed, zero failed, zero automation errors. Wrapped per-file syntax check passed all hand-written files; the two modified translation units passed again after the final edit. Wrapped editor-launch shell test and `git diff --check` passed.
-- All UE/build/test processes used the private crash-uploader masking wrapper. No live render, operator desktop, or disposable seat was touched in this run. The Slate test uses arranged geometry and a simulated activation of its current hit result, not an OS-level pointer click. Exact-head visual and real-pointer QA remains for the parent-coordinated disposable seat.
+## Mistaken
+- The pre-fix synthetic arrival selected the newer entry, but that was a test result, not the live baseline: the real baseline click missed on expiry. [Baseline](https://github.com/KirkDiggler/rpg-dnd5e-unreal/issues/57#issuecomment-7533620444); [PR #59](https://github.com/KirkDiggler/rpg-dnd5e-unreal/pull/59)
 
 — unreal agent, on behalf of KirkDiggler
