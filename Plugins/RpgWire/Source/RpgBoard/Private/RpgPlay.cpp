@@ -179,6 +179,7 @@ struct URpgPlay::FState
     FRpgRollReveal Roll;
     FRpgShowPlayback Presentation;
     FRpgPlaybackTrace Trace;
+    uint64 Footfalls = 0;
     TSet<FString> PresentationCovered, WithheldRelocation;
     TArray<FRpgStoryEntry> HeldHistory;
     rpgwire::Afforded Afforded_;
@@ -250,11 +251,23 @@ URpgPlay* URpgPlay::Create(UObject* Outer, ARpgBoard* InBoard, FStatus InStatus,
     if (IsValid(InBoard))
     {
         const TWeakObjectPtr<URpgPlay> Weak(Play);
+        Play->LandingSubscription = InBoard->OnFocusWalkLanded().AddLambda([Weak](const FRpgWalkLanding& Landing) {
+            auto* Owner = Weak.Get();
+            if (!Owner || Owner->bLeaving || !Owner->State) return;
+            Owner->State->Trace.Add({FString::Printf(TEXT("Footfall %llu"), ++Owner->State->Footfalls), Landing.Member,
+                FString::Printf(TEXT("boundary %llu"), Landing.Boundary), CellText(Landing.Cell)});
+        });
         InBoard->OnPresentationTick = [Weak](float DeltaSeconds) {
             if (auto* Owner = Weak.Get()) Owner->TickPresentation(DeltaSeconds);
         };
     }
     return Play;
+}
+
+void URpgPlay::DetachLanding()
+{
+    if (IsValid(Board)) Board->OnFocusWalkLanded().Remove(LandingSubscription);
+    LandingSubscription.Reset();
 }
 
 void URpgPlay::SetOnFirstJoin(TFunction<void()> Callback) { OnFirstJoin = MoveTemp(Callback); }
@@ -372,6 +385,7 @@ void URpgPlay::ConfirmRestart()
 void URpgPlay::Retire()
 {
     if (bLeaving || !State) return;
+    DetachLanding();
     State->Pinned.Reset();
     State->Presentation.Reset();
     State->PresentationCovered.Reset();
@@ -1198,6 +1212,7 @@ void URpgPlay::Act(FAct Request)
 void URpgPlay::Leave()
 {
     if (!CanAct(TEXT("exit"))) return;
+    DetachLanding();
     bLeaving = true;
     State->Presentation.Reset();
     State->PresentationCovered.Reset();
@@ -1257,6 +1272,7 @@ void URpgPlay::PublishStatus()
 
 void URpgPlay::BeginDestroy()
 {
+    DetachLanding();
     if (IsValid(Board)) Board->OnPresentationTick = {};
     if (State) { State->Presentation.Reset(); State->PresentationCovered.Reset(); State->WithheldRelocation.Reset(); }
     if (!bLeaving && State && (State->Story || State->Stream))
@@ -1376,6 +1392,8 @@ bool FRpgRejoinWhereTest::RunTest(const FString&)
     auto* Board = World->SpawnActor<ARpgBoard>();
     auto* Play = URpgPlay::Create(Board, Board, {}, {}, {});
     Play->State = MakeShared<URpgPlay::FState, ESPMode::ThreadSafe>(FRpgTarget{{},{},TEXT("me"),{}});
+    TArray<FRpgWalkLanding> Landings;
+    Board->OnFocusWalkLanded().AddLambda([&](const FRpgWalkLanding& Landing) { Landings.Add(Landing); });
     Play->bJoining = true;
     const FString Seat = TEXT("me");
     using Item = rpgwire::RecordBeat::Item;
@@ -1417,6 +1435,7 @@ bool FRpgRejoinWhereTest::RunTest(const FString&)
     Board->Tick(5.f);
     TestTrue(TEXT("retained walk and march are still, without fades or words on screen"),
         At({-9,10}) && Board->QueuedBoundary == 0 && Play->State->Presentation.Frame() == FRpgShowFrame{});
+    TestTrue(TEXT("initial placement and catch-up produce no footfalls"), Landings.IsEmpty() && Play->DescribePlaybackTrace().IsEmpty());
     TestTrue(TEXT("retained walk, screen words and relocation remain readable"), Play->History->Num() == 3 &&
         (*Play->History)[0].bCatchUp && (*Play->History)[1].Words == Read(Words.words) && Play->History->Last().Kind == TEXT("Relocation"));
     TestFalse(TEXT("record-only movement supplies no other member's placement"), Board->HasFigure(TEXT("guard")) || Board->CellOf(TEXT("guard")));
@@ -1430,6 +1449,7 @@ bool FRpgRejoinWhereTest::RunTest(const FString&)
     TestTrue(TEXT("genuinely new walk starts at the snapshot, never the old join"), Step && Step->Step.from == FIntPoint(-9, 10));
     Board->Tick(0.f); Board->Tick(5.f);
     TestTrue(TEXT("live walk moves the actor to the new cell"), At({-10,11}) && Board->ReachedBoundary == 1);
+    TestTrue(TEXT("first live landing after catch-up emits exactly once"), Landings.Num() == 1 && Landings[0].Cell == FIntPoint(-10,11));
 
     Play->AcceptRecord({Item::kEvent, "09", 0, {}, "exited", R"({"member":"me"})"});
     TestTrue(TEXT("a live seat change invalidates placement instead of reseating"), !Play->bReady && !Board->HasFigure(Seat));
@@ -1544,6 +1564,51 @@ namespace
     }
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FRpgWalkLandingTest, "RpgBoard.Playback.FocusedWalkLandingIsIndependent", EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+bool FRpgWalkLandingTest::RunTest(const FString&)
+{
+    UWorld* World = UWorld::CreateWorld(EWorldType::Game, false);
+    auto* Board = World->SpawnActor<ARpgBoard>();
+    Board->SetFocus(TEXT("me"));
+    Board->PlaceFigure(TEXT("me"), ERpgSide::Player, {0,0});
+    Board->PlaceFigure(TEXT("other"), ERpgSide::Npc, {0,2});
+    TArray<FRpgWalkLanding> First, Second;
+    const auto One = Board->OnFocusWalkLanded().AddLambda([&](const FRpgWalkLanding& Landing) { First.Add(Landing); });
+    const auto Two = Board->OnFocusWalkLanded().AddLambda([&](const FRpgWalkLanding& Landing) { Second.Add(Landing); });
+    auto Step = [](FMotionStep::Kind Kind, const TCHAR* Member, FIntPoint From, FIntPoint To) {
+        FMotionStep Result; Result.kind = Kind; Result.member = Member; Result.from = From; Result.to = To; return Result;
+    };
+    Board->Enqueue({Step(FMotionStep::Kind::Turn,TEXT("me"),{0,0},{0,0}),
+        Step(FMotionStep::Kind::Walk,TEXT("other"),{0,2},{1,2}),
+        Step(FMotionStep::Kind::Walk,TEXT("me"),{0,0},{1,0}),
+        Step(FMotionStep::Kind::Walk,TEXT("me"),{1,0},{2,0})});
+    TestTrue(TEXT("queued movement and initial placement emit nothing"), First.IsEmpty() && Second.IsEmpty());
+    Board->Tick(0.f); Board->Tick(.2f);
+    TestTrue(TEXT("partial movement emits nothing"), First.IsEmpty() && Second.IsEmpty());
+    Board->Tick(.21f); Board->Tick(.41f);
+    TestTrue(TEXT("two independent observers see two ordered walks without floor"), First.Num() == 2 && Second.Num() == 2 &&
+        First[0].Boundary == 1 && First[1].Boundary == 2 && First[0].Cell == FIntPoint(1,0) && First[1].Cell == FIntPoint(2,0) &&
+        Second[0].Boundary == 1 && Second[1].Boundary == 2);
+    Board->OnFocusWalkLanded().Remove(One);
+    Board->Enqueue({Step(FMotionStep::Kind::Walk,TEXT("me"),{2,0},{3,0})});
+    Board->Tick(0.f); Board->Tick(.2f); Board->StopMotion(TEXT("me")); Board->Tick(1.f);
+    TestTrue(TEXT("cancelled walk emits nothing"), First.Num() == 2 && Second.Num() == 2);
+    Board->Enqueue({Step(FMotionStep::Kind::Walk,TEXT("me"),{2,0},{4,0})});
+    Board->Tick(0.f); Board->Tick(.41f);
+    TestTrue(TEXT("unsubscribe is independent"), First.Num() == 2 && Second.Num() == 3);
+    Board->OnFocusWalkLanded().Remove(Two);
+    int32 Calls = 0;
+    Board->OnFocusWalkLanded().AddLambda([&](const FRpgWalkLanding&) { ++Calls; Board->Clear(); });
+    Board->Enqueue({Step(FMotionStep::Kind::Walk,TEXT("me"),{4,0},{5,0}), Step(FMotionStep::Kind::Walk,TEXT("other"),{1,2},{2,2})});
+    Board->Tick(0.f); Board->Tick(.41f);
+    TestEqual(TEXT("consumer may clear safely after motion iteration"), Calls, 1);
+    Board->SetFocus(TEXT("me")); Board->PlaceFigure(TEXT("me"), ERpgSide::Player, {0,0});
+    Board->Enqueue({Step(FMotionStep::Kind::Walk,TEXT("me"),{0,0},{1,0})});
+    Board->Tick(0.f); Board->Tick(.41f);
+    TestEqual(TEXT("clear drops stale seat subscriptions"), Calls, 1);
+    World->DestroyWorld(false); return !HasAnyErrors();
+}
+
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FInspectorFloorTest, "RpgBoard.PlaybackInspector.FloorExplainsItsOwnLanding", EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
 bool FInspectorFloorTest::RunTest(const FString&)
 {
@@ -1553,6 +1618,8 @@ bool FInspectorFloorTest::RunTest(const FString&)
     Play->bReady = true; Play->State->bRefreshing = true;
     Board->SetFocus(TEXT("me")); Board->PlaceFigure(TEXT("me"), ERpgSide::Player, {0,0});
     Board->PlaceFigure(TEXT("patrol"), ERpgSide::Npc, {0,3});
+    TArray<FRpgWalkLanding> Observed;
+    const FDelegateHandle Subscription = Board->OnFocusWalkLanded().AddLambda([&](const FRpgWalkLanding& Landing) { Observed.Add(Landing); });
     auto Move = [&](const TCHAR* Id, const TCHAR* Who, const int X) {
         Play->State->RecordCursor = Id;
         Play->AcceptBeat(TEXT("moved"), FString::Printf(TEXT("{\"member\":\"%s\",\"position\":{\"x\":%d,\"y\":0}}"), Who,X), Who);
@@ -1562,11 +1629,19 @@ bool FInspectorFloorTest::RunTest(const FString&)
     Move(TEXT("batch10"),TEXT("me"),1); Move(TEXT("batch20"),TEXT("me"),2);
     Move(TEXT("batch21"),TEXT("patrol"),4); Move(TEXT("batch30"),TEXT("me"),3);
     TestTrue(TEXT("the observation waits for my second landing, not the patrol"), TraceShows(Play,TEXT("batch22"),TEXT("waiting"),TEXT("(2,0)")));
-    Board->Tick(0); Board->Tick(.41f);
+    Board->Tick(0); Board->Tick(.2f);
+    TestEqual(TEXT("no marker before landing"), Observed.Num(), 0);
+    Board->Tick(.21f);
+    TestTrue(TEXT("first actual focused landing"), Observed.Num() == 1 && Observed[0].Member == TEXT("me") && Observed[0].Boundary == 1 && Observed[0].Cell == FIntPoint(1,0));
+    TestTrue(TEXT("inspector independently reports first footfall"), TraceShows(Play,TEXT("Footfall 1"),TEXT("boundary 1"),TEXT("(1,0)")));
     TestFalse(TEXT("not released at the first landing"), TraceShows(Play,TEXT("batch22"),TEXT("board"),TEXT("added")));
     Board->Tick(.41f);
+    TestTrue(TEXT("second actual focused landing"), Observed.Num() == 2 && Observed[1].Boundary == 2 && Observed[1].Cell == FIntPoint(2,0));
+    TestTrue(TEXT("inspector independently reports second footfall"), TraceShows(Play,TEXT("Footfall 2"),TEXT("boundary 2"),TEXT("(2,0)")));
     TestTrue(TEXT("actual floor consumer released at step two"), TraceShows(Play,TEXT("batch22"),TEXT("(2,0)"),TEXT("board added 2")));
     Board->Tick(.41f); Play->QueueFloor(TEXT("batch23"), {{4,3}});
+    TestEqual(TEXT("late floor does not create a footfall"), Observed.Num(), 3);
+    Board->OnFocusWalkLanded().Remove(Subscription);
     TestTrue(TEXT("a late batch does not claim a new footfall"), TraceShows(Play,TEXT("batch23"),TEXT("already landed"),TEXT("board added 1")));
     Play->QueueFloor(TEXT("batch24"), {{4,3}});
     TestTrue(TEXT("a second observation of known floor reports no draw"), TraceShows(Play,TEXT("batch24"),TEXT("already landed"),TEXT("already known; no draw")));
@@ -1703,6 +1778,8 @@ bool FRpgRelocationBoundaryTest::RunTest(const FString&)
         Board->SetFocus(Seat);
         Board->PlaceFigure(Seat, ERpgSide::Player, Start);
         Board->PlaceFigure(TEXT("other"), ERpgSide::Npc, {5,5});
+        TArray<FRpgWalkLanding> Landings;
+        Board->OnFocusWalkLanded().AddLambda([&](const FRpgWalkLanding& Landing) { Landings.Add(Landing); });
         Board->Cells.Add(Seat, Start);
         Board->BuildFloor({Start}, Start);
         auto At = [&](const FString& Member, FIntPoint Cell) {
@@ -1788,6 +1865,7 @@ bool FRpgRelocationBoundaryTest::RunTest(const FString&)
         TestTrue(TEXT("both earlier floor batches came from real visits"), Play->State->KnownCells.Contains(First) && Play->State->KnownCells.Contains(Departure));
         TestTrue(TEXT("relocation releases its own floor and view at the disclosed arrival"),
             At(Seat, Arrival) && CutReleased && Play->State->KnownCells.Contains(Arrival) && Play->State->Observed.Contains(TEXT("arrival")));
+        TestTrue(TEXT("relocation boundary is not a footfall"), Landings.Num() == 2 && Landings[0].Boundary == 1 && Landings[1].Boundary == 2);
         TestFalse(TEXT("newer view and floor are still waiting for actual footsteps"),
             LaterReleased || Play->State->KnownCells.Contains(Last) || Play->State->Observed.Contains(TEXT("next")));
         TestTrue(TEXT("relocation does not overwrite a newer authoritative walk endpoint"), Board->CellOf(Seat) && *Board->CellOf(Seat) == Last);
@@ -1802,6 +1880,8 @@ bool FRpgRelocationBoundaryTest::RunTest(const FString&)
         Board->Tick(.41f);
         TestTrue(TEXT("second newer walk releases its own floor and both observations"), At(Seat, Last) && LaterReleased &&
             Play->State->KnownCells.Contains(Last) && Play->State->Observed.Contains(TEXT("next")) && Play->State->Observed.Contains(TEXT("delayed")));
+        TestTrue(TEXT("walk after relocation skips its boundary without skipping footfall count"), Landings.Num() == 4 && Landings[2].Boundary == 4 && Landings[3].Boundary == 5 &&
+            TraceShows(Play, TEXT("Footfall 3"), TEXT("boundary 4"), TEXT("(10,9)")));
         View(Board->QueuedBoundary, "current", Last);
         TestTrue(TEXT("a current observation needs no compensating step"), Play->State->Observed.Contains(TEXT("current")));
         World->DestroyWorld(false);

@@ -186,6 +186,8 @@ private:
     void ShowObservation(const FString& Id);
     TSharedPtr<FState, ESPMode::ThreadSafe> State;
     UPROPERTY() TObjectPtr<ARpgBoard> Board;
+    FDelegateHandle LandingSubscription;
+    void DetachLanding();
     FStatus OnStatus;
     FReady OnReady;
     FLeft OnLeft;
