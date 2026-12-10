@@ -6,6 +6,9 @@
 #include "Framework/Application/SlateApplication.h"
 #include "Layout/ArrangedChildren.h"
 #include "Misc/AutomationTest.h"
+#include "Misc/OutputDevice.h"
+#include "Misc/OutputDeviceRedirector.h"
+#include "Misc/ScopeLock.h"
 #include "Widgets/Input/SButton.h"
 #include "Widgets/Input/SCheckBox.h"
 #include "Widgets/Layout/SScrollBox.h"
@@ -152,6 +155,147 @@ static bool PositionOf(SWidget& Root, const SWidget& Target, FVector2D& Position
 {
     Root.SlatePrepass(1.f);
     return ArrangedPosition(Root,FGeometry::MakeRoot(FVector2D(800,1200),FSlateLayoutTransform()),Target,Position);
+}
+// Resolve the button at a fixed physical coordinate from the current arranged tree.
+// The click below is dispatched to this hit result, never to the saved cue widget.
+static TSharedPtr<SButton> HitButton(SWidget& Root, const FGeometry& Geometry, const FVector2D& Point)
+{
+    if (!Geometry.IsUnderLocation(Point)) return {};
+    FArrangedChildren Children(EVisibility::Visible);
+    Root.ArrangeChildren(Geometry, Children);
+    for (int32 I=Children.Num()-1; I>=0; --I)
+        if (auto Hit=HitButton(Children[I].Widget.Get(),Children[I].Geometry,Point)) return Hit;
+    return Root.GetType()==TEXT("SButton") ? StaticCastSharedRef<SButton>(Root.AsShared()) : TSharedPtr<SButton>();
+}
+static FGeometry DesiredRoot(SWidget& Root)
+{
+    Root.SlatePrepass(1.f);
+    return FGeometry::MakeRoot(Root.GetDesiredSize(),FSlateLayoutTransform());
+}
+static TSharedPtr<SButton> HitAt(SWidget& Root, const FVector2D& Point)
+{
+    return HitButton(Root,DesiredRoot(Root),Point);
+}
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FStableCueHitTest,"RpgBoard.History.StationaryCueHit",EAutomationTestFlags::EditorContext|EAutomationTestFlags::EngineFilter)
+bool FStableCueHitTest::RunTest(const FString&)
+{
+    for (bool Arrival : {false,true})
+    {
+        auto View=SNew(SRpgHistoryView); auto Rows=MakeShared<TArray<FRpgStoryEntry>>();
+        View->Sync(Rows,{},false);
+        rpgwire::Act A; A.display=rpgwire::Act::Kind::Speech; A.subject="first"; A.subject_name="First"; A.words="First speech";
+        AppendEvent(*Rows,A,TEXT("me")); View->Sync(Rows,{},false);
+        auto Cue=SpokenButton(*View,TEXT("First   ·   Speech"));
+        if (!TestTrue(TEXT("initial recent cue"),Cue.IsValid())) return false;
+        FVector2D Position;
+        if (!TestTrue(TEXT("cue has arranged geometry"),ArrangedPosition(*View,DesiredRoot(*View),*Cue,Position))) return false;
+        // Near the right edge too: the compact panel must not narrow on expiry.
+        Position += FVector2D(View->GetDesiredSize().X - 30.f,5.f);
+        if (!TestTrue(TEXT("original coordinate hits intended cue"),HitAt(*View,Position)==Cue)) return false;
+        Cue->OnMouseEnter({},FPointerEvent());
+        if (Arrival)
+        {
+            A.subject="second"; A.subject_name="Second"; A.words="Incoming speech";
+            AppendEvent(*Rows,A,TEXT("me")); View->Sync(Rows,{},false);
+            TestTrue(TEXT("new speech is released while cue is hovered"),SpokenButton(*View,TEXT("Incoming speech")).IsValid());
+            A.subject="third"; A.subject_name="Third"; A.words="Another incoming speech";
+            AppendEvent(*Rows,A,TEXT("me")); View->Sync(Rows,{},false);
+        }
+        else View->Tick({},20.,20.f);
+        auto Hit=HitAt(*View,Position);
+        TestTrue(Arrival ? TEXT("arrival keeps original coordinate on cue") : TEXT("expiry keeps original coordinate on cue"),Hit==Cue);
+        if (Hit) Hit->SimulateClick();
+        TestEqual(TEXT("coordinate click selects original entry"),View->SelectedEntry(),0);
+    }
+    {
+        auto View=SNew(SRpgHistoryView); auto Rows=MakeShared<TArray<FRpgStoryEntry>>();
+        View->Sync(Rows,{},false);
+        rpgwire::Act A; A.display=rpgwire::Act::Kind::Speech; A.subject="first"; A.subject_name="First"; A.words="One";
+        AppendEvent(*Rows,A,TEXT("me")); View->Sync(Rows,{},false);
+        auto Old=SpokenButton(*View,TEXT("First   ·   Speech"));
+        if (!TestTrue(TEXT("old cue exists"),Old.IsValid())) return false;
+        Old->OnMouseEnter({},FPointerEvent());
+        A.subject="second"; A.subject_name="Second"; A.words="Two";
+        AppendEvent(*Rows,A,TEXT("me")); View->Sync(Rows,{},false);
+        TestFalse(TEXT("new cue waits while original is targeted"),SpokenButton(*View,TEXT("Second   ·   Speech")).IsValid());
+        Old->OnMouseLeave(FPointerEvent()); View->Tick({},1.,0.f);
+        TestTrue(TEXT("newest cue appears after leaving"),SpokenButton(*View,TEXT("Second   ·   Speech")).IsValid());
+        int32 Skip=1; // speech buttons follow the compact history controls
+        auto Newest=ButtonAt(*View,Skip);
+        TestTrue(TEXT("normal order returns newest first"),Newest==SpokenButton(*View,TEXT("Second   ·   Speech")));
+        Old->SimulateClick(); TestFalse(TEXT("replaced cue callback is inert"),View->IsReaderOpen());
+        auto Stale=Newest;
+        auto StaleTitle=SpokenButton(*View,TEXT("Just happened"));
+        View->Sync(MakeShared<TArray<FRpgStoryEntry>>(),{},false);
+        Stale->SimulateClick(); TestFalse(TEXT("cue from another seat cannot open reader"),View->IsReaderOpen());
+        if (StaleTitle) StaleTitle->SimulateClick();
+        TestFalse(TEXT("title from another seat cannot open reader"),View->IsReaderOpen());
+    }
+    return !HasAnyErrors();
+}
+// Capture the actual QA log, not just the backing indices.
+class FPreviewLogCapture : public FOutputDevice
+{
+public:
+    TArray<FString> Lines;
+    FCriticalSection Mutex;
+    bool CanBeUsedOnAnyThread() const override { return true; }
+    bool CanBeUsedOnMultipleThreads() const override { return true; }
+    void Serialize(const TCHAR* Message, ELogVerbosity::Type, const FName& Category) override
+    {
+        if (Category == TEXT("LogRpgPlay") && FString(Message).StartsWith(TEXT("EVENTS show ")))
+        {
+            FScopeLock Lock(&Mutex);
+            Lines.Add(Message);
+        }
+    }
+};
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FDisplayedCueReportTest,"RpgBoard.History.DisplayedCueReport",EAutomationTestFlags::EditorContext|EAutomationTestFlags::EngineFilter)
+bool FDisplayedCueReportTest::RunTest(const FString&)
+{
+    auto View=SNew(SRpgHistoryView); auto Rows=MakeShared<TArray<FRpgStoryEntry>>();
+    View->Sync(Rows,{},false);
+    rpgwire::Act A; A.display=rpgwire::Act::Kind::Speech;
+    auto Say=[&](const char* Name, const char* Words) {
+        A.subject=Name; A.subject_name=Name; A.words=Words; AppendEvent(*Rows,A,TEXT("me")); View->Sync(Rows,{},false);
+    };
+    auto Logged=[&] {
+        FPreviewLogCapture Capture; GLog->AddOutputDevice(&Capture); View->LogPreview(); GLog->RemoveOutputDevice(&Capture);
+        return Capture.Lines;
+    };
+    Say("First","First words");
+    auto Old=SpokenButton(*View,TEXT("First   ·   Speech"));
+    if (!TestTrue(TEXT("first cue is displayed"),Old.IsValid())) return false;
+    Old->OnMouseEnter({},FPointerEvent());
+    Say("Second","Second words");
+    TestEqual(TEXT("pending arrival count matches one displayed cue"),View->PreviewCount(),1);
+    auto Lines=Logged();
+    TestEqual(TEXT("pending arrival logs one displayed cue"),Lines.Num(),1);
+    TestTrue(TEXT("pending log describes old cue"),Lines.Num()==1 && Lines[0].Contains(TEXT("First words")));
+    Old->OnMouseLeave(FPointerEvent()); View->Tick({},1.,0.f);
+    TestEqual(TEXT("release reports both displayed cues"),View->PreviewCount(),2);
+    Lines=Logged();
+    TestTrue(TEXT("release logs newest first"),Lines.Num()==2 && Lines[0].Contains(TEXT("Second words")) && Lines[1].Contains(TEXT("First words")));
+    auto Second=SpokenButton(*View,TEXT("Second   ·   Speech"));
+    if (!TestTrue(TEXT("second cue displayed"),Second.IsValid())) return false;
+    Second->OnMouseEnter({},FPointerEvent());
+    Say("Third","Third words"); Say("Fourth","Fourth words"); Say("Fifth","Fifth words");
+    Lines=Logged();
+    TestTrue(TEXT("full pending replacement still logs the old widgets"),View->PreviewCount()==2 && Lines.Num()==2 && Lines[0].Contains(TEXT("Second words")) && Lines[1].Contains(TEXT("First words")));
+    Rows=MakeShared<TArray<FRpgStoryEntry>>(); View->Sync(Rows,{},false);
+    TestEqual(TEXT("seat reset removes pending and displayed cues"),View->PreviewCount(),0);
+    TestEqual(TEXT("seat reset logs no old cues"),Logged().Num(),0);
+    Say("New","New seat words");
+    TestEqual(TEXT("new seat compact cue reported"),View->PreviewCount(),1);
+    View->Open(0);
+    TestEqual(TEXT("open reader has no compact cues"),View->PreviewCount(),0);
+    TestEqual(TEXT("open reader logs no compact cues"),Logged().Num(),0);
+    View->CloseReader();
+    Lines=Logged();
+    TestEqual(TEXT("closing reader reports one compact cue"),View->PreviewCount(),1);
+    TestEqual(TEXT("closing reader logs one compact cue"),Lines.Num(),1);
+    TestTrue(TEXT("closing reader logs the new seat cue"),Lines.Num()==1 && Lines[0].Contains(TEXT("New seat words")));
+    return !HasAnyErrors();
 }
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FTrailingSpeechTest,"RpgBoard.Say.TrailingBurstAndHover",EAutomationTestFlags::EditorContext|EAutomationTestFlags::EngineFilter)
 bool FTrailingSpeechTest::RunTest(const FString&)

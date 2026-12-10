@@ -64,7 +64,6 @@ private:
     FString CachedStatus, CachedStanding;
     TSharedPtr<SHorizontalBox> Bar;
 
-    int32 VisibleEvents = 0;
     void RebuildWidgets(const FRpgPanelModel& Model);
 
 #if WITH_DEV_AUTOMATION_TESTS
