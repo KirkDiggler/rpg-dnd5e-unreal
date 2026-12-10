@@ -23,10 +23,12 @@ void SRpgHistoryView::Construct(const FArguments&)
 {
     ChildSlot[SNew(SBorder).BorderImage(FCoreStyle::Get().GetBrush("WhiteBrush"))
         .BorderBackgroundColor(RpgLook::kHistoryPanel).Padding(10)
+        // A compact, fixed speech width prevents expiry from narrowing the cue hit area.
         [SNew(SVerticalBox)
-            + SVerticalBox::Slot().AutoHeight()[SAssignNew(SpeechBox,SBox).Visibility(EVisibility::Collapsed)
-                [SAssignNew(SpeechList,SVerticalBox)]]
-            + SVerticalBox::Slot().AutoHeight()[SAssignNew(Body, SVerticalBox)]]];
+            + SVerticalBox::Slot().AutoHeight()[SNew(SBox).MinDesiredWidth(RpgLook::kCueWidth + 24.f)
+                [SAssignNew(Body, SVerticalBox)]]
+            + SVerticalBox::Slot().AutoHeight()[SAssignNew(SpeechBox,SBox).WidthOverride(RpgLook::kCueWidth + 24.f).Visibility(EVisibility::Collapsed)
+                [SAssignNew(SpeechList,SVerticalBox)]]]];
     Rebuild();
 }
 void SRpgHistoryView::LogPreview() const
@@ -61,7 +63,13 @@ void SRpgHistoryView::Sync(TSharedPtr<const TArray<FRpgStoryEntry>> NewSource, c
         Recent.Insert(I, 0); if (Recent.Num() > 3) Recent.Pop();
         CuesChanged = true;
     }
-    if (Reset || ConfigChanged || RecordsChanged || (!bOpen && CuesChanged)) Rebuild();
+    if (Reset || ConfigChanged || RecordsChanged || (!bOpen && CuesChanged))
+    {
+        // Reordering cues also moves the speech below them. Keep both targets
+        // still until the pointer leaves, but release new speech immediately.
+        if (!Reset && !bOpen && ProtectsCompactLayout()) bRebuildPending = true;
+        else Rebuild();
+    }
     else if (bOpen && !bDebug) for (int32 I = Previous; I < Count; ++I) AddEntry(I);
     if (RestoreFocus && Toggle) FSlateApplication::Get().SetKeyboardFocus(Toggle);
 }
@@ -131,11 +139,16 @@ void SRpgHistoryView::PruneSpeech()
     }
     if (SpeechRows.IsEmpty()) SpeechBox->SetVisibility(EVisibility::Collapsed);
 }
+bool SRpgHistoryView::ProtectsCompactLayout() const
+{
+    return bCueHovered || SpeechRows.ContainsByPredicate([](const auto& Row){ return Row->bHovered; });
+}
 void SRpgHistoryView::Tick(const FGeometry& Geometry, double Now, float Delta)
 {
     SCompoundWidget::Tick(Geometry,Now,Delta);
     for (const auto& Row : SpeechRows) if (!Row->bHovered) Row->ReadTimeLeft -= Delta;
     PruneSpeech();
+    if (bRebuildPending && !ProtectsCompactLayout()) Rebuild();
 }
 void SRpgHistoryView::Open(int32 Entry)
 {
@@ -159,18 +172,26 @@ FReply SRpgHistoryView::OnPreviewKeyDown(const FGeometry&, const FKeyEvent& Key)
 }
 void SRpgHistoryView::Rebuild()
 {
+    ++CueGeneration; bCueHovered = bRebuildPending = false;
     Body->ClearChildren(); List.Reset(); Toggle.Reset(); Close.Reset(); VisibleCount = 0;
     if (!bOpen)
     {
+        const uint64 Generation = CueGeneration;
+        const TWeakPtr<const TArray<FRpgStoryEntry>> AtBuild = Source;
         Body->AddSlot().AutoHeight()[SAssignNew(Toggle, SButton).HAlign(HAlign_Left)
-            .OnClicked_Lambda([this]{
+            .OnClicked_Lambda([this,Generation,AtBuild]{
+                if (Generation != CueGeneration || AtBuild.Pin() != Source) return FReply::Handled();
                 int32 Entry = Recent.IsEmpty() ? INDEX_NONE : Recent[0];
                 if (Entry == INDEX_NONE && Source)
                     for (int32 I = Count - 1; I >= 0; --I) if (!(*Source)[I].bRoutine) { Entry = I; break; }
                 Open(Entry); return FReply::Handled(); })[Words(TEXT("Just happened  ›"), 17, true)]];
         for (int32 I : Recent)
             Body->AddSlot().AutoHeight().Padding(0,2)[SNew(SButton).ContentPadding(0)
-                .OnClicked_Lambda([this,I]{ Open(I); return FReply::Handled(); })[Cue((*Source)[I])]];
+                .OnHovered_Lambda([this,Generation]{ if (Generation == CueGeneration) bCueHovered = true; })
+                .OnUnhovered_Lambda([this,Generation]{ if (Generation == CueGeneration) bCueHovered = false; })
+                .OnClicked_Lambda([this,I,Generation,AtBuild]{
+                    if (Generation == CueGeneration && AtBuild.Pin() == Source && Source && Source->IsValidIndex(I)) Open(I);
+                    return FReply::Handled(); })[Cue((*Source)[I])]];
         return;
     }
     auto Header = SNew(SHorizontalBox);

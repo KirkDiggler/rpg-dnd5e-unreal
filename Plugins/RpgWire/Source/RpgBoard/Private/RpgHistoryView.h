@@ -48,7 +48,10 @@ private:
     TArray<FString> DebugLines;
     int32 Count = 0, Selected = INDEX_NONE;
     bool bOpen = false, bDebugAllowed = false, bDebug = false, bShowAll = false;
+    bool bCueHovered = false, bRebuildPending = false;
+    uint64 CueGeneration = 0;
     int32 VisibleCount = 0;
+    bool ProtectsCompactLayout() const;
     void RenderEntries();
     void Rebuild();
     void AddEntry(int32 Index);
