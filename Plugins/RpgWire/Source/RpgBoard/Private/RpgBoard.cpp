@@ -821,6 +821,7 @@ void ARpgBoard::Tick(float DeltaSeconds)
         const FQueuedMotion& Queued = Waiting[Index];
         if (Queued.Cut)
         {
+            // A cut reserves a boundary, not motion: its placeholder must never reach BeginMotion.
             bFocusHeld = true;
             ++Index;
             continue;

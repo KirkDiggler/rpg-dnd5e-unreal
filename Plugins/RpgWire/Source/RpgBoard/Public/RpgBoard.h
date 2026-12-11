@@ -16,7 +16,7 @@ struct FRpgWall { FString Id; FVector Centre; FVector Size; double Yaw = 0.0; bo
 struct FRpgShotSubject { FString What; FBox Box; bool Point = false; FString Hex; };
 
 // A presentation fact, not a record event: emitted only when a focused walk lands.
-struct FRpgWalkLanding { FString Member; uint64 Boundary = 0; FIntPoint Cell; };
+struct FRpgWalkLanding { FString Member; uint64 Boundary = 0; FIntPoint Cell = FIntPoint::ZeroValue; };
 DECLARE_MULTICAST_DELEGATE_OneParam(FRpgWalkLandingDelegate, const FRpgWalkLanding&);
 RPGBOARD_API ERpgSide SideOf(int Kind, bool HasClassRef, bool HasMonsterRef);
 RPGBOARD_API bool ReadSighted(const FString& FieldsJson, const FString& Observer, TArray<FString>& OutGained, TArray<FString>& OutLost);

@@ -1606,6 +1606,23 @@ bool FRpgWalkLandingTest::RunTest(const FString&)
     Board->Enqueue({Step(FMotionStep::Kind::Walk,TEXT("me"),{0,0},{1,0})});
     Board->Tick(0.f); Board->Tick(.41f);
     TestEqual(TEXT("clear drops stale seat subscriptions"), Calls, 1);
+
+    Board->Clear(); Board->SetFocus(TEXT("me")); Board->PlaceFigure(TEXT("me"), ERpgSide::Player, {0,0});
+    int32 NewSeatCalls = 0;
+    bool BoundaryReached = false;
+    Board->Enqueue({Step(FMotionStep::Kind::Walk,TEXT("me"),{0,0},{1,0})});
+    Board->AtBoundary(1, [&] {
+        BoundaryReached = true;
+        Board->Clear();
+        Board->OnFocusWalkLanded().AddLambda([&](const FRpgWalkLanding&) { ++NewSeatCalls; });
+    });
+    Board->Tick(0.f); Board->Tick(.41f);
+    TestTrue(TEXT("boundary callback clears after the actual walk lands"), BoundaryReached);
+    TestEqual(TEXT("completed old-seat marker is not delivered to new subscription"), NewSeatCalls, 0);
+    Board->SetFocus(TEXT("me")); Board->PlaceFigure(TEXT("me"), ERpgSide::Player, {0,0});
+    Board->Enqueue({Step(FMotionStep::Kind::Walk,TEXT("me"),{0,0},{1,0})});
+    Board->Tick(0.f); Board->Tick(.41f);
+    TestEqual(TEXT("new subscription receives its own seat's walk"), NewSeatCalls, 1);
     World->DestroyWorld(false); return !HasAnyErrors();
 }
 
@@ -1645,6 +1662,11 @@ bool FInspectorFloorTest::RunTest(const FString&)
     TestTrue(TEXT("a late batch does not claim a new footfall"), TraceShows(Play,TEXT("batch23"),TEXT("already landed"),TEXT("board added 1")));
     Play->QueueFloor(TEXT("batch24"), {{4,3}});
     TestTrue(TEXT("a second observation of known floor reports no draw"), TraceShows(Play,TEXT("batch24"),TEXT("already landed"),TEXT("already known; no draw")));
+    const FDelegateHandle InspectorHandle = Play->LandingSubscription;
+    TestTrue(TEXT("inspector has a landing subscription"), InspectorHandle.IsValid());
+    Play->Retire();
+    TestFalse(TEXT("retire resets the inspector handle"), Play->LandingSubscription.IsValid());
+    TestFalse(TEXT("retire actually removed the inspector delegate"), Board->OnFocusWalkLanded().Remove(InspectorHandle));
     World->DestroyWorld(false); return !HasAnyErrors();
 }
 
@@ -1854,7 +1876,9 @@ bool FRpgRelocationBoundaryTest::RunTest(const FString&)
         if (!StoryFirst)
         {
             Board->Tick(.41f); Board->Tick(.41f);
-            TestTrue(TEXT("newer record cannot start a walk while the story cut has not arrived"), At(Seat, Departure) && !CutReleased);
+            TestTrue(TEXT("cut placeholder stays queued, never starts motion, and holds newer walks"),
+                At(Seat, Departure) && !CutReleased && !Board->Playing.Contains(Seat) && Board->NextRelocationId());
+            TestEqual(TEXT("waiting at a cut produces no relocation footfall"), Landings.Num(), 2);
             Present(); // older authoritative floor is late, but the departure was really visited
             TestTrue(TEXT("late departure floor is released at the genuinely reached step"), Play->State->KnownCells.Contains(Departure));
             Board->Tick(RpgLook::kShowFadeSeconds);
