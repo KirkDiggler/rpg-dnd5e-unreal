@@ -2,6 +2,7 @@
 #include "RpgRollReveal.h"
 #include "RpgPlaybackTrace.h"
 #include "RpgDescribe.h"
+#include "RpgSayAdapter.h"
 
 #include "Async/Async.h"
 #include "Containers/StringConv.h"
@@ -217,6 +218,22 @@ struct URpgPlay::FAct
     rpgwire::SpeechLine Speech;
     std::string Selector;
 };
+
+TMap<FString, FString> URpgPlay::DrawnSayMembers() const
+{
+    TMap<FString, FString> Drawn;
+    if (!State || !IsValid(Board)) return Drawn;
+    for (const auto& Row : State->Afforded_.declarations)
+        if (Row.verb == kSpeak)
+            for (const auto& Line : Row.lines)
+            {
+                const FString Member = Read(Line.member);
+                if (!Board->HasFigure(Member) || Drawn.Contains(Member)) continue;
+                const auto* Id = FindIdentity(State->Identities, Member);
+                Drawn.Add(Member, Id && !Id->name.empty() ? Read(Id->name) : FString(TEXT("Someone")));
+            }
+    return Drawn;
+}
 
 bool FRpgTarget::Parse(const FString& CommandLine, FRpgTarget& Out, FString& Why)
 {
@@ -1071,10 +1088,11 @@ void URpgPlay::OpenReply(const FString& Member)
 }
 void URpgPlay::ChooseLine(const FRpgLineChoice& Choice)
 {
-    if (!CanAct(TEXT("say")) || ArmedVerb != kSpeak || Choice.Member != SpeechTarget || !Choice.bEnabled) return;
-    if (!BuildPanel().Choices.Contains(Choice)) return; // stale menu, including changed revision or availability
+    if (!CanAct(TEXT("say")) || ArmedVerb != kSpeak || !State || !IsValid(Board)) return;
+    const auto Intent = FRpgSayAdapter::Choose(State->Afforded_, DrawnSayMembers(), SpeechTarget, Choice);
+    if (!Intent) return; // revalidate against the current offer and displayed figures
     FAct Request; Request.Verb = kSpeak; Request.Arg = Choice.Member + TEXT(" ") + Choice.Id;
-    Request.Speech = {Wire(Choice.Member), Wire(Choice.Id), Wire(Choice.Label), Choice.Revision, true};
+    Request.Speech = *Intent;
     CancelSelection();
     Act(MoveTemp(Request));
 }
@@ -2017,6 +2035,7 @@ namespace
         const TMap<FString, int32>& Standing, const TArray<FString>& Record, const FString& WaitReason = {})
     {
         FRpgPanelModel Model{Acting, Acting == Me, Offer.clock, {}, Standing, Record, {}};
+        const auto Say = FRpgSayAdapter::Project(Offer, {}, {});
         FRpgVerbButton End{kEndTurn, TEXT("End Turn"), false, {}, true};
         if (!Model.bMyTurn && !Acting.IsEmpty()) End.Reason = TEXT("not your turn — ") + Acting + TEXT(" acts");
         for (const auto& Row : Offer.declarations)
@@ -2027,12 +2046,9 @@ namespace
             case kAttack: Model.Verbs.Add({kAttack, Row.attackName.empty() ? FString(TEXT("Attack")) : Read(Row.attackName), Row.available, Why, false, Read(Row.id)}); break;
             case kSpeak:
             {
-                // Free and checked lines can arrive as separate declarations for the same verb.
-                bool CanBrowse = Row.available;
-                for (const auto& Line : Row.lines) CanBrowse |= Line.pending;
-                auto* Say = Model.Verbs.FindByPredicate([](const auto& V){ return V.Verb == kSpeak; });
-                if (!Say) Model.Verbs.Add({kSpeak, TEXT("Say"), CanBrowse, CanBrowse ? FString() : Why});
-                else if (CanBrowse) { Say->bEnabled = true; Say->Reason.Reset(); }
+                // Preserve the first declaration's position among the other verbs.
+                if (Say.Button && !Model.Verbs.ContainsByPredicate([](const auto& V){ return V.Verb == kSpeak; }))
+                    Model.Verbs.Add(*Say.Button);
                 break;
             }
             case kEndTurn: End = {kEndTurn, TEXT("End Turn"), Row.available, Why, true}; break;
@@ -2085,11 +2101,8 @@ FRpgPanelModel URpgPlay::BuildPanel() const
     Model.Presentation = State->Presentation.Frame();
     Model.Restart = RestartPrompt.Stage; Model.RestartError = RestartError;
     if (!IsValid(Board) || bLeaving) return Model;
-    if (bReady && !bActing && !RestartPrompt.BlocksPlay())
-        for (const auto& row : State->Afforded_.declarations)
-            if (row.verb == kSpeak && row.available)
-                for (const auto& line : row.lines)
-                    if (line.enabled && !line.pending && Board->HasFigure(Read(line.member))) Model.ReplyMembers.Add(Read(line.member));
+    const auto Say = FRpgSayAdapter::Project(State->Afforded_, DrawnSayMembers(), SpeechTarget);
+    if (bReady && !bActing && !RestartPrompt.BlocksPlay()) Model.ReplyMembers = Say.ReplyMembers;
     auto label = [&](const FString& member) {
         const auto* id = FindIdentity(State->Identities, member);
         return id && !id->name.empty() ? Read(id->name) : FString(TEXT("Someone"));
@@ -2125,23 +2138,9 @@ FRpgPanelModel URpgPlay::BuildPanel() const
         return Model;
     }
     if (ArmedVerb != kSpeak) return Model;
-    for (const auto& Row : State->Afforded_.declarations)
-    {
-        if (Row.verb != kSpeak) continue;
-        for (const auto& Line : Row.lines)
-        {
-            const FString Member = Read(Line.member);
-            const bool Enabled = Row.available && Line.enabled;
-            if ((!Enabled && !Line.pending) || !Board->HasFigure(Member)) continue;
-            if (!Model.TargetRows.ContainsByPredicate([&](const auto& Target){ return Target.Member == Member; }))
-            {
-                Model.TargetRows.Add({Member,label(Member)});
-            }
-            if (Member != SpeechTarget) continue;
-            Model.SelectedSpeaker = Member;
-            Model.Choices.Add({Member, Read(Line.id), Read(Line.text.empty() ? Line.id : Line.text), Line.revision, Enabled});
-        }
-    }
+    Model.TargetRows = Say.TargetRows;
+    Model.Choices = Say.Choices;
+    Model.SelectedSpeaker = Say.SelectedSpeaker;
     return Model;
 }
 
@@ -2157,7 +2156,7 @@ bool FTwoSayTargetsTest::RunTest(const FString&)
     auto* Board = World->SpawnActor<ARpgBoard>(); auto* Play = URpgPlay::Create(Board,Board,{},{},{});
     Play->State = MakeShared<URpgPlay::FState,ESPMode::ThreadSafe>(FRpgTarget{}); Play->bReady = true;
     Play->State->Identities={{"door",{},"Guard"},{"bench",{},"Guard"}};
-    Play->State->Afforded_={1,{{"talk",kSpeak,0,true,{}, {},{{"door","ask","Who's there?",7,true},{"door","secret","Secret",1,false},{"bench","ask","How long?",9,true},{"lost","ask","Hello?",1,true}}}}};
+    Play->State->Afforded_={1,{{"withheld",kSpeak,0,false,"not yet"}, {"talk",kSpeak,0,true,{}, {},{{"door","ask","Who's there?",7,true},{"door","secret","Secret",1,false},{"bench","ask","How long?",9,true},{"lost","ask","Hello?",1,true}}}}};
     Board->PlaceFigure(TEXT("door"),ERpgSide::Npc,{1,0}); Board->PlaceFigure(TEXT("bench"),ERpgSide::Npc,{-1,0});
     int Sends=0;
     Play->TestAct=[&](const URpgPlay::FAct& Sent){
@@ -2166,6 +2165,7 @@ bool FTwoSayTargetsTest::RunTest(const FString&)
         ++Sends;
     };
     Play->PressVerb(kSpeak); auto Panel=Play->BuildPanel();
+    TestTrue(TEXT("multiple Say declarations retain one enabled button"),Panel.Verbs.Num()==2 && Panel.Verbs[0].Verb==kSpeak && Panel.Verbs[0].bEnabled && Panel.Verbs[0].Reason.IsEmpty());
     TestTrue(TEXT("two Guard rows, distinct IDs, neither secret nor off-board adds a target"),Panel.TargetRows==TArray<FRpgTargetRow>{{TEXT("door"),TEXT("Guard")},{TEXT("bench"),TEXT("Guard")}});
     Play->SelectTarget(TEXT("door")); auto Lines=Play->BuildPanel().Choices;
     const FRpgLineChoice Door{TEXT("door"),TEXT("ask"),TEXT("Who's there?"),7,true};
@@ -2185,6 +2185,9 @@ bool FTwoSayTargetsTest::RunTest(const FString&)
     TestEqual(TEXT("busy seat cannot reply"),Play->ArmedVerb,0); Play->bActing=false;
     Play->OpenReply(TEXT("bench")); TestTrue(TEXT("Reply opens only the exact guard's current lines"),Play->BuildPanel().Choices==WithPending);
     auto Old=Bench; --Old.Revision; Play->ChooseLine(Old); TestEqual(TEXT("selection and stale clicks are local"),Sends,0);
+    Offers.available=false; Play->ChooseLine(Bench);
+    TestTrue(TEXT("withdrawal removes current lines and cannot dispatch"),Sends==0 && Play->BuildPanel().Choices.Num()==1 && !Play->BuildPanel().Choices[0].bEnabled);
+    Offers.available=true;
     Play->ChooseLine(Bench); TestEqual(TEXT("only committing the current line dispatches"),Sends,1);
     World->DestroyWorld(false); return !HasAnyErrors();
 }

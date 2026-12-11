@@ -201,6 +201,7 @@ private:
     void CheckRestart(const FString& Dungeon);
     void AddRecord(const FString& Line);
     FRpgPanelModel BuildPanel() const;
+    TMap<FString, FString> DrawnSayMembers() const;
 #if WITH_DEV_AUTOMATION_TESTS
     friend class FRpgMarchPresentationTest;
     friend class FRpgRelocationBoundaryTest;

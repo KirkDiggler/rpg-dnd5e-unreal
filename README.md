@@ -227,6 +227,30 @@ At run time, the game mode hosts the board's play loop. The loop sends verbs
 through `RpgSession` and takes beats from `RpgRecordStream`; it gives each
 beat to `RpgClient` for interpretation before the board shows its motion.
 
+### Adding a control: the Say example
+
+`RpgBoard/Private/RpgSayAdapter.{h,cpp}` is a concrete input-side example,
+not a registry or a base class. `Project` turns the current seat offer,
+drawn member IDs and labels, and the local selection into the existing panel
+button, target rows, line choices and Reply eligibility. `Choose` rechecks the
+current offer and displayed members before returning the offered speech value;
+a pending, stale or withdrawn choice is not an intent. It needs no world,
+widget, transport or running session. The fixture in
+`Private/Tests/RpgSayAdapterTest.cpp` exercises that policy directly.
+
+For a future `<action>`, first identify its actual offered fields and needed
+local context. Implement and test a small `<Action>Adapter` against those
+values, including changed offers and invalid selections; do not invent choices
+or rules. Then wire the actual input in `URpgPlay`: supply current scene
+identities, project into the appropriate `FRpgPanelModel` contracts, keep
+browse/cancel local, revalidate on commit, and let Play's existing lifecycle
+and transport dispatch the resulting intent. Extend `RpgHud.cpp` only if the
+existing model cannot render the approved control, and add Play/HUD integration
+tests proving local browsing sends nothing and a valid commit sends once.
+Run the offline suite and per-file gate listed below. Attack, Move and Wait
+still use their existing Play wiring; this example does not migrate them or
+make action inputs part of playback.
+
 ## Where the contract comes from
 
 One merge to the protos repository makes one tag, and every client takes
