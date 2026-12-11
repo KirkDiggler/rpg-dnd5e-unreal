@@ -1,7 +1,7 @@
 # Run record — Say action adapter
 
 ## Shipped
-- A directly testable Say offer projection and current-choice-to-intent adapter, wired into Play with existing panel contracts and a next-control walkthrough; other verbs stay put. [Issue #62](https://github.com/KirkDiggler/rpg-dnd5e-unreal/issues/62)
+- A directly testable Say offer projection and current-choice-to-intent adapter, wired into Play with existing panel contracts and a next-control walkthrough; other verbs stay put. [Draft PR #63](https://github.com/KirkDiggler/rpg-dnd5e-unreal/pull/63)
 
 ## Decided
 - Play retains scene identity, lifecycle and dispatch; the adapter receives only the current offer, drawn identities and local selection, because the approved input-side seam does not own transport or playback. [Approved trace](https://github.com/KirkDiggler/rpg-project/issues/1378#issuecomment-7597410236)
