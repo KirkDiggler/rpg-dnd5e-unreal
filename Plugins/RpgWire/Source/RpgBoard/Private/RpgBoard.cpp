@@ -788,6 +788,8 @@ void ARpgBoard::Tick(float DeltaSeconds)
         PendingWalls.Reset();
         ApplyWalls(Layout);
     }
+    const uint64 Generation = PlaybackGeneration;
+    TArray<FRpgWalkLanding> Landed;
     for (auto It = Playing.CreateIterator(); It; ++It)
     {
         FMotion& Motion = It.Value();
@@ -804,7 +806,11 @@ void ARpgBoard::Tick(float DeltaSeconds)
             : Motion.Start + Motion.End * (Alpha == 1.0 ? 0.0 : FMath::Sin(Alpha * PI) * kLungeCm));
         if (Alpha == 1.0)
         {
-            if (Motion.Boundary) ReachedBoundary = Motion.Boundary;
+            if (Motion.Boundary)
+            {
+                ReachedBoundary = Motion.Boundary;
+                if (Walk) Landed.Add({Motion.Step.member, Motion.Boundary, Motion.Step.to});
+            }
             It.RemoveCurrent();
         }
     }
@@ -815,6 +821,7 @@ void ARpgBoard::Tick(float DeltaSeconds)
         const FQueuedMotion& Queued = Waiting[Index];
         if (Queued.Cut)
         {
+            // A cut reserves a boundary, not motion: its placeholder must never reach BeginMotion.
             bFocusHeld = true;
             ++Index;
             continue;
@@ -832,6 +839,15 @@ void ARpgBoard::Tick(float DeltaSeconds)
     PositionTargetRings();
     TickCamera(DeltaSeconds);
     if (OnPresentationTick) OnPresentationTick(DeltaSeconds);
+    // Dispatch only after all motion iteration and presentation callbacks. Consumers
+    // may enqueue/cancel motion or clear the board from their callback.
+    Landed.Sort([](const FRpgWalkLanding& A, const FRpgWalkLanding& B) { return A.Boundary < B.Boundary; });
+    const TWeakObjectPtr<ARpgBoard> Weak(this);
+    for (const FRpgWalkLanding& Landing : Landed)
+    {
+        if (!Weak.IsValid() || PlaybackGeneration != Generation) break;
+        FocusWalkLanded.Broadcast(Landing);
+    }
 }
 
 const FIntPoint* ARpgBoard::CellOf(const FString& Member) const { return Cells.Find(Member); }
@@ -871,6 +887,8 @@ void ARpgBoard::Clear()
 {
     PendingWalls.Reset();
     SetTargetRings({}, {});
+    ++PlaybackGeneration;
+    FocusWalkLanded.Clear();
     BoundaryCallbacks.Reset(); QueuedBoundary = ReachedBoundary = 0;
     Waiting.Reset();
     Playing.Reset();

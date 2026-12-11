@@ -121,6 +121,10 @@ different things:
 At startup there may be `no pending step`. If the opening atlas already
 contains every hex in the batch, `already known; no draw` means the board
 had nothing to add. Receiving five hexes does not mean drawing five new ones.
+A separate `Footfall N · member · boundary B · (q,r)` row names each completed
+focused walk, even when no floor arrives. `N` counts these diagnostics for this
+seat; `B` is the board's local boundary ID, which can skip because relocations
+also use boundaries. A late floor batch cannot create another footfall.
 
 `Roll N` identifies one local die: a story
 entry can be held for it, or reach history on receipt with no die to wait for.
@@ -129,6 +133,31 @@ die never reports a visible settle. These rows describe game-thread release,
 not measured pixels. The inspector retains 32 transitions for this seat;
 `2` and higher page back eight at a time, `0` hides it. It sends no verb,
 reveals nothing in player history and cannot pause or advance playback.
+
+### Add a landing consumer
+
+On the game thread, attach to the board's `OnFocusWalkLanded()` multicast and
+retain its `FDelegateHandle`. The `FRpgWalkLanding` supplies `Member`, local
+`Boundary` and landed `Cell`; it is a presentation fact, not a Story event
+or a history row. For example, a seat-owned UObject consumer can register a
+weak callback (replace `Consume` with the placeholder's own work):
+
+```cpp
+TWeakObjectPtr<UMyConsumer> Weak(this);
+Handle = Board->OnFocusWalkLanded().AddLambda([Weak](const FRpgWalkLanding& Landing) {
+    if (auto* Consumer = Weak.Get()) Consumer->Consume(Landing);
+});
+// On seat retirement or consumer teardown, while Board is still valid:
+Board->OnFocusWalkLanded().Remove(Handle);
+Handle.Reset();
+```
+
+Do not keep the board or consumer alive just for this callback. `Clear()` also
+removes board subscriptions; a new seat must attach again. Callbacks run after
+the motion iteration, so they may change motion without invalidating it. The
+floor renderer keeps its existing boundary correlation and late-batch behavior;
+it need not subscribe. The die-settle path also reports presentation completion,
+but has its own ticket and history-release semantics, not a shared mechanism.
 
 ## How the project is put together
 

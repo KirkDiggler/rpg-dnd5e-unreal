@@ -14,6 +14,10 @@ class UProceduralMeshComponent;
 enum class ERpgSide : uint8 { Player, Npc, Monster };
 struct FRpgWall { FString Id; FVector Centre; FVector Size; double Yaw = 0.0; bool Door = false; };
 struct FRpgShotSubject { FString What; FBox Box; bool Point = false; FString Hex; };
+
+// A presentation fact, not a record event: emitted only when a focused walk lands.
+struct FRpgWalkLanding { FString Member; uint64 Boundary = 0; FIntPoint Cell = FIntPoint::ZeroValue; };
+DECLARE_MULTICAST_DELEGATE_OneParam(FRpgWalkLandingDelegate, const FRpgWalkLanding&);
 RPGBOARD_API ERpgSide SideOf(int Kind, bool HasClassRef, bool HasMonsterRef);
 RPGBOARD_API bool ReadSighted(const FString& FieldsJson, const FString& Observer, TArray<FString>& OutGained, TArray<FString>& OutLost);
 RPGBOARD_API FString StatusLine(const FString& WhoseTurn, bool TurnClock, const FString& LastWords);
@@ -38,6 +42,8 @@ public:
     void PlaceFigure(const FString& Member, ERpgSide Side, const FIntPoint& Cell);
     void MoveMarkerTo(const FString& Whose);
     void Enqueue(const TArray<FMotionStep>& Steps);
+    // Game thread. Remove the returned handle when the consumer or seat ends.
+    FRpgWalkLandingDelegate& OnFocusWalkLanded() { return FocusWalkLanded; }
     const FIntPoint* CellOf(const FString& Member) const;
     bool FigureUnder(const FVector& Origin, const FVector& Direction, FString& Member) const;
     bool FloorUnder(const FVector& Origin, const FVector& Direction, FIntPoint& Cell) const;
@@ -71,6 +77,7 @@ private:
     friend class FRpgFloorLandingsTest;
     friend class FRpgMarchPresentationTest;
     friend class FRpgRelocationBoundaryTest;
+    friend class FRpgWalkLandingTest;
     friend class FRpgRejoinWhereTest;
     TSharedPtr<const FRpgManifest> Manifest;
     void PlaceFigure(const FString& Member, ERpgSide Side, const FIntPoint& Cell, const rpgwire::Member* Identity);
@@ -127,6 +134,8 @@ private:
     FIntPoint StartCell = FIntPoint::ZeroValue;
     TArray<FIntPoint> KnownCells;
     FString Marked;
+    FRpgWalkLandingDelegate FocusWalkLanded;
+    uint64 PlaybackGeneration = 0; // Clear invalidates completed but undispatched markers.
     TArray<FQueuedMotion> Waiting;
     TMap<FString, FMotion> Playing;
     TFunction<void(float)> OnPresentationTick;
